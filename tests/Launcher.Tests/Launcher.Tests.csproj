@@ -20,5 +20,13 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/Launcher/Launcher.csproj" />
+    <ProjectReference Include="../LaunchProbe/LaunchProbe.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <Target Name="CopyLaunchProbe" AfterTargets="Build">
+    <ItemGroup>
+      <LaunchProbeFiles Include="../LaunchProbe/bin/$(Configuration)/net10.0-windows/LaunchProbe.exe;../LaunchProbe/bin/$(Configuration)/net10.0-windows/LaunchProbe.dll;../LaunchProbe/bin/$(Configuration)/net10.0-windows/LaunchProbe.deps.json;../LaunchProbe/bin/$(Configuration)/net10.0-windows/LaunchProbe.runtimeconfig.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LaunchProbeFiles)" DestinationFolder="$(TargetDir)LaunchProbe" />
+  </Target>
 </Project>

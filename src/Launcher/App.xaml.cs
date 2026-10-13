@@ -33,6 +33,7 @@ public partial class App : Application
                 throw new InvalidOperationException($"Settings {loaded.Status}: " +
                     string.Join("; ", loaded.Errors.Select(error => $"{error.Path}: {error.Message}")));
             var groups = new GroupController(loaded.Settings!);
+            var itemLaunches = new ItemLaunchService(log: log.Write);
             var shell = new ShellJumpList(this, log.Write);
             var jumpLists = new JumpListService(groups,
                 new M2JumpTasksAdapter(new SampleJumpTasks(System.IO.Path.Combine(AppContext.BaseDirectory, "JumpCommand.exe"))),
@@ -57,7 +58,7 @@ public partial class App : Application
                 return await Dispatcher.InvokeAsync(async () =>
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    if (request.Command == "RunItem") return IpcV2Dispatcher.ValidateRunItem(groups, request);
+                    if (request.Command == "RunItem") return IpcV2Dispatcher.RunItem(groups, request, itemLaunches, cancellation);
                     if (request.Command is not ("NextGroup" or "PreviousGroup"))
                         return IpcReply.Reject(request.RequestId, "UnsupportedCommand", "Command is not implemented.");
                     await ChangeGroup(request.Command == "NextGroup" ? GroupCommand.Next : GroupCommand.Previous, cancellation);

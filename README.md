@@ -7,7 +7,8 @@ M3-BではIPC v2、単一インスタンス、ヘルパーからの未起動時�
 
 通常の`--next`/`--prev`はHello交換付きv2を優先し、停止中なら同じ出力フォルダのLauncher.exeを
 `--background`で起動します。バックグラウンド起動は最小化し、タスクバーボタンを維持します。
-旧v1は別エンドポイントで維持。`--run-item GUID`はID検証と拒否応答までで、実起動はM3-C待ちです。
+旧v1は別エンドポイントで維持。M3-C1では`--run-item GUID`による登録済み通常EXEの起動に対応し、引数・作業ディレクトリ・ウィンドウ状態を指定できます。
+管理者実行、ショートカット、URI、Steam、特殊フォルダー等の起動と、JumpListから任意の登録項目を選択するUIは未実装です。
 設定の正本はsettings.jsonです。既存state.jsonは削除・更新しません。
 
 詳細は[docs/m3-b.md](docs/m3-b.md)、手動手順は[docs/m3-b-smoke.md](docs/m3-b-smoke.md)を参照してください。

@@ -16,6 +16,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Launcher.Tests", "tests\Lau
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "JumpCommand.Tests", "tests\JumpCommand.Tests\JumpCommand.Tests.vcxproj", "{302D3D02-EC0E-4F67-86B8-BF76D7DDE102}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LaunchProbe", "tests\LaunchProbe\LaunchProbe.csproj", "{3C70BEA6-F091-495C-87EB-4C98D13DE678}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -38,5 +42,12 @@ Global
 		{302D3D02-EC0E-4F67-86B8-BF76D7DDE102}.Debug|x64.Build.0 = Debug|x64
 		{302D3D02-EC0E-4F67-86B8-BF76D7DDE102}.Release|x64.ActiveCfg = Release|x64
 		{302D3D02-EC0E-4F67-86B8-BF76D7DDE102}.Release|x64.Build.0 = Release|x64
+		{3C70BEA6-F091-495C-87EB-4C98D13DE678}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{3C70BEA6-F091-495C-87EB-4C98D13DE678}.Debug|x64.Build.0 = Debug|Any CPU
+		{3C70BEA6-F091-495C-87EB-4C98D13DE678}.Release|x64.ActiveCfg = Release|Any CPU
+		{3C70BEA6-F091-495C-87EB-4C98D13DE678}.Release|x64.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{3C70BEA6-F091-495C-87EB-4C98D13DE678} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

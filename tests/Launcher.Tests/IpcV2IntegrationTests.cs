@@ -435,7 +435,8 @@ public sealed class IpcV2IntegrationTests
         groups.MoveItemToGroup(M2Settings.ItemIds[0], third);
         var initial = groups.Settings;
         var store = new JsonSettingsStore(data, _ => { });
-        Assert.True(store.Save(initial with { Items = initial.Items.Select(i => i.Id == M2Settings.ItemIds[0] ? i with { Enabled = false } : i).ToArray() }).Success);
+        Assert.True(store.Save(initial with { Items = initial.Items.Select(i => i.Id == M2Settings.ItemIds[0] ? i with { Enabled = false }
+            : i.Id == M2Settings.ItemIds[1] ? i with { TargetType = TargetType.Shortcut } : i).ToArray() }).Success);
         using var process = Start(data, true);
         try
         {
@@ -552,14 +553,16 @@ public sealed class IpcV2IntegrationTests
     [Fact]
     public async Task NativeRunItemValidGuidGetsExplicitUnsupportedResponse()
     {
-        var groups = new GroupController();
+        var settings = M2Settings.Create();
+        var groups = new GroupController(settings with { Items = settings.Items.Select(i => i with { TargetType = TargetType.Shortcut }).ToArray() });
+        var launches = new ItemLaunchService(_ => throw new InvalidOperationException("Unsupported targets must not start."));
         var calls = 0;
         await using var server = new IpcV2Server(new((request, _) =>
         {
             calls++;
             Assert.Equal("RunItem", request.Command);
             Assert.Equal(M2Settings.ItemIds[0], request.ItemId);
-            return Task.FromResult(IpcV2Dispatcher.ValidateRunItem(groups, request));
+            return Task.FromResult(IpcV2Dispatcher.RunItem(groups, request, launches));
         }), _ => { }) { Ready = true };
         var data = Data();
         var start = new ProcessStartInfo(IpcIntegrationTests.Helper)

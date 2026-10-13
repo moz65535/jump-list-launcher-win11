@@ -190,13 +190,14 @@ public class IpcV2ProtocolTests
         Assert.Equal(1, calls);
     }
     [Fact]
-    public void RunItemSeparatesMissingDisabledAndDeferredLaunch()
+    public void RunItemSeparatesMissingDisabledAndUnsupportedTargets()
     {
         var settings = M2Settings.Create();
-        var groups = new GroupController(settings with { Items = settings.Items.Select((i, n) => i with { Enabled = n != 0 }).ToArray() });
-        Assert.Equal("ItemNotFound", IpcV2Dispatcher.ValidateRunItem(groups, new(Guid.NewGuid(), "RunItem", Guid.NewGuid())).Error!.Code);
-        Assert.Equal("ItemDisabled", IpcV2Dispatcher.ValidateRunItem(groups, new(Guid.NewGuid(), "RunItem", settings.Items[0].Id)).Error!.Code);
-        Assert.Equal("UnsupportedCommand", IpcV2Dispatcher.ValidateRunItem(groups, new(Guid.NewGuid(), "RunItem", settings.Items[1].Id)).Error!.Code);
+        var groups = new GroupController(settings with { Items = settings.Items.Select((i, n) => i with { Enabled = n != 0, TargetType = TargetType.Shortcut }).ToArray() });
+        var launches = new ItemLaunchService(_ => throw new InvalidOperationException("Unsupported targets must not start."));
+        Assert.Equal("ItemNotFound", IpcV2Dispatcher.RunItem(groups, new(Guid.NewGuid(), "RunItem", Guid.NewGuid()), launches).Error!.Code);
+        Assert.Equal("ItemDisabled", IpcV2Dispatcher.RunItem(groups, new(Guid.NewGuid(), "RunItem", settings.Items[0].Id), launches).Error!.Code);
+        Assert.Equal("UnsupportedCommand", IpcV2Dispatcher.RunItem(groups, new(Guid.NewGuid(), "RunItem", settings.Items[1].Id), launches).Error!.Code);
     }
     [Fact]
     public void NamesAndIdentityIncludeActualSidAndSession()

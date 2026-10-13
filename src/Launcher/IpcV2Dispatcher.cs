@@ -42,11 +42,6 @@ public sealed class IpcV2Dispatcher(Func<IpcRequest, CancellationToken, Task<Ipc
         return reply;
     }
 
-    public static IpcReply ValidateRunItem(GroupController groups, IpcRequest request)
-    {
-        var item = groups.Settings.Items.SingleOrDefault(i => i.Id == request.ItemId);
-        return item is null ? IpcReply.Reject(request.RequestId, "ItemNotFound", "The requested item does not exist.")
-            : !item.Enabled ? IpcReply.Reject(request.RequestId, "ItemDisabled", "The requested item is disabled.")
-            : IpcReply.Reject(request.RequestId, "UnsupportedCommand", "Item launch service is not implemented in M3-B.");
-    }
+    public static IpcReply RunItem(GroupController groups, IpcRequest request, ItemLaunchService launches,
+        CancellationToken cancellation = default) => launches.Launch(groups.Settings, request, cancellation);
 }
