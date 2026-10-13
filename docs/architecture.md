@@ -1,0 +1,55 @@
+# M1の構成とライフサイクル
+
+作成: 2026-10-12
+
+## ネイティブヘルパー
+
+wWinMainはCommandLineToArgvWを呼び、共有のCommandLine.hで引数を解釈します。パーサーをテスト側へ複製していません。従来のヘルプ、バージョン、終了コード2は保持しています。
+
+IpcClient.cppは固定コマンドの送信と応答の検証を担当します。Win32のCreateFile、WaitNamedPipe、ReadFile、WriteFile、GetOverlappedResultEx、CancelIoExを使用します。MFC/ATL/CLRや外部通信ライブラリは使用しません。
+
+## WPF
+
+App.OnStartupでウィンドウを生成し、CommandPipeServerを作って受信待機を開始します。待機、読み取り、書き込みは非同期です。グループ変更だけをDispatcherへ渡し、キャンセル済みの処理は実行しません。
+
+MainWindow.ChangeGroupが独立した変更メソッドです。GroupControllerが0/1を循環させ、画面を更新します。M2のJumpList更新処理はこの変更経路に接続できます。
+
+IpcLogはプロセス別のファイルへ時刻と受信結果を記録します。余分なウィンドウは表示しません。書き込み失敗は握りつぶさず、サーバータスクの障害としてAppが検出します。
+
+## 終了
+
+ウィンドウのClosingを一度キャンセルし、IPC停止を開始します。接続待機・読み取り・Dispatcher待機をキャンセルし、CompletionタスクをawaitしてからパイプとCancellationTokenSourceを解放します。その後Application.Shutdownを呼び、ログを閉じます。
+
+重複した閉じる操作でも停止処理を二重に開始しません。受信ループが予期せず失敗した場合はログとTraceに原因を記録し、同じ停止経路で終了コード1を返します。開始できない場合は通常のWPF画面に原因を表示します。
+
+## 応答と切断
+
+8バイトの応答の書き込み完了だけでは、クライアントが読んだとは限りません。DisconnectNamedPipeは未読データを捨てるため、正常なサイズの要求への応答後はクライアントの終了を同じ期限内で待ちます。ブロッキングのWaitForPipeDrainは使用しません。
+
+サイズ上限を超える入力は排出し続けず、その接続を閉じます。処理済みの接続はDisconnectして同じパイプインスタンスを再使用します。EOFでIsConnectedがfalseになっていてもDisconnectが必要です。
+
+## ビルド連携
+
+既存の4プロジェクトとソリューション依存関係を維持しました。C++の出力と中間成果物はx64/構成別です。C#もPlatformTarget=x64を指定し、異なる指定はエラーにします。
+
+通常のWPFビルドは先にネイティブビルドを実行します。Visual Studioの高速な最新状態チェックも無効化し、C#コードが変わらなくてもヘルパーを再確認・配置します。配置するEXEのバイト一致・PEアーキテクチャ・サブシステムは連携テストで検証します。
+
+## 今回の範囲
+
+JumpList/JumpTask、AppUserModelID、外部アプリ起動、設定保存、トレイ、DWM、Peek、自動起動は追加していません。名前付きパイプはNEXT/PREVIOUS以外のアプリ起動口にはなりません。
+
+## M2追加（2026-10-12）
+
+AppIdentityが単一の固定IDを持ち、プロセス初期化時にSetCurrentProcessExplicitAppUserModelIDを呼びます。HRESULTをログへ記録し、失敗時は正規のJumpList登録を進めません。
+
+SampleJumpTasksはSpecialFolder.System/WindowsとFile.Existsで実在するサンプルEXEを解決し、通常アプリの直接起動タスクとヘルパーの切り替えタスクを作ります。ShellJumpListはWPF JumpListをApplicationへ関連付け、Dispatcher上でApply・拒否/ユーザー削除イベントを扱います。任意アイコンがInvalidItemの原因になり得る場合はアイコンなしで一度再適用し、それでも拒否があれば失敗です。
+
+JumpListServiceの切り替え順は、次グループ計算→タスク作成→Applyと項目確認→キャンセル確認→GroupController確定→状態保存です。旧GroupControllerの循環メソッドとM1テストは維持しました。更新の再入は禁止し、IPCの単一受信ループとDispatcherで順序付けます。順序は接続成立順であり、同時プロセス起動の時刻順を保証しません。
+
+失敗時は旧グループを保持して再Applyを試みます。復元も失敗した場合はShell state UNKNOWNと記録します。Applyの成功は実画面の完全な原子性や表示完了の保証ではありません。
+
+GroupStateStoreはLOCALAPPDATAのJSONを一時ファイルと同じディレクトリ内の置換で保存します。保存失敗は非致命的で、動作中の適用済みグループを戻しません。読めない・壊れた・範囲外の状態は0に戻します。IpcLogもLOCALAPPDATAへ移し、書き込み不能時にはTraceへ記録します。M1の既存ログはそのまま残しています。
+
+計測には同一プロセス内の単調時計のみを使います。受信→Dispatcher、Apply、受信→応答はStopwatch、ヘルパーのwWinMain→送信はQueryPerformanceCounterです。プロトコルとIPC期限は維持しています。
+
+ショートカット生成スクリプトはAppIdentity.csの定義を読み、IShellLink/IPropertyStoreで対象とAppUserModelIDを設定して読み戻します。タスクバーの内部データや既存ピンは操作しません。

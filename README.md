@@ -1,0 +1,155 @@
+# JumpList Launcher for Windows 11
+
+Windows 11 x64 / .NET 10 WPF / C++20 Win32 のPoCです。2026-10-12にM1のIPCとM2のWindows標準JumpList統合を実装しました。実画面の目視確認は未完了です。
+
+## 現在の機能（M2）
+
+- WPF起動中（最小化中を含む）に、JumpCommand.exe --next / --prev から2グループを切り替えます。
+- グループ0はメモ帳とエクスプローラー、グループ1はWindows PowerShellとコマンドプロンプトです。JumpTaskは対象EXEを直接指定します。
+- 各グループに「前のグループ」「次のグループ」のヘルパー起動タスクを登録します。Recent/Frequent/CustomCategoryは使用しません。
+- AppUserModelIDはAppIdentity.Idの単一定義です。ウィンドウ表示・JumpList登録前にプロセスへ設定します。
+- Applyと拒否項目確認後にグループを確定・保存します。失敗時は旧状態を保持して復元を試み、IPCはFAILを返します。
+- JumpCommandはWindowsサブシステムの実行ファイルです。コンソールの作成・接続、GUI、MessageBoxは使用しません。
+- ヘルプと --version は、リダイレクトされた標準ハンドルがある場合にのみ出力します。
+- WPF終了時はIPCをキャンセルし、処理タスクを待ってパイプを解放します。
+- アイテム編集UI、.lnk/.url/Steamアイテム、権限昇格、トレイ、Peek、自動起動、M3は未実装です。
+- 常駐は「WPFを起動したまま、必要に応じて最小化する」運用です。ウィンドウを閉じると終了します。
+
+## 必要な開発環境
+
+- Windows 11 x64、Visual Studio 2026
+- .NET 10 SDK（global.jsonは10.0.100以上の.NET 10 feature bandを許容）
+- 「.NETデスクトップ開発」「C++によるデスクトップ開発」
+- MSVC v145 x64/x86、C++標準ヘッダー・ライブラリ、Windows 11 SDK
+- Git、PowerShell 5.1以上。初回NuGet復元にはネットワーク接続が必要です。
+
+[MSVCの公式資料](https://learn.microsoft.com/en-us/cpp/overview/what-s-new-for-msvc?view=msvc-180)
+
+## 構成
+
+```text
+JumpListLauncher.sln           Visual Studio用、全4プロジェクト
+Launcher.Managed.sln           dotnet CLI用、C#の2プロジェクト
+Directory.Build.props/targets  x64検証、ネイティブビルド・配置
+src/Launcher/                  WPF UI、グループ処理、パイプ受信、ログ
+src/JumpCommand/               WindowsサブシステムのWin32ヘルパー
+tests/Launcher.Tests/           xUnit、ネイティブIPC連携、実WPFライフサイクル
+tests/JumpCommand.Tests/        C++引数解析テスト
+scripts/Build-Native.ps1        C++ビルド
+scripts/Build.ps1               全体ビルド
+scripts/Test.ps1                全体テスト
+scripts/Export-ReviewDiff.ps1   一時Gitインデックスによる差分生成と検証
+docs/architecture.md           役割と終了処理
+docs/ipc-protocol.md           通信形式、ACL、期限、終了コード
+docs/manual-verification.md    黒窓などの実機確認手順
+scripts/Create-LauncherShortcut.ps1  正しいAppUserModelIDのショートカット生成
+scripts/LauncherShortcut.cs          ショートカットCOM操作と読み戻し検証
+docs/verification.md           M1/M2の検証結果・変更ファイル一覧
+```
+
+## 正式なビルド・テスト手順
+
+実行前に同じログオンセッションのLauncherを終了してください。IPCテストは製品のパイプ名を使用するため、既存の受信プロセスがあると失敗します。Debug/Releaseのテストは並行実行しないでください。
+
+```powershell
+Set-Location 'C:\Users\PC_User\Documents\Codex\Projects\jump-list-launcher-win11'
+.\scripts\Test.ps1 -Configuration Debug
+.\scripts\Test.ps1 -Configuration Release
+
+# ビルドだけ／ビルド済み成果物のテストだけ
+.\scripts\Build.ps1 -Configuration Debug
+.\scripts\Test.ps1 -Configuration Debug -NoBuild
+```
+
+Test.ps1はC++11ケースとC#62ケースを実行します。M1の44ケースを維持し、M2で29ケース追加しました。失敗をスキップや成功として扱いません。
+
+内部ロジックのテストと実Shell登録テストを分けています。WpfLifecycleTestsとJumpListShellTestsの実WPF試験はExplorerが動作するWindowsデスクトップを必要とし、このアプリのJumpListを更新します。モック成功やApply成功を、メニューの実画面表示の証明とは扱いません。
+
+## Visual Studio / MSBuild
+
+JumpListLauncher.sln を開き、Debug/x64 または Release/x64 でビルドしてください。LauncherをスタートアッププロジェクトにしてF5で起動します。ソリューション構造と既存のJumpCommandへの依存関係は維持しています。
+
+Developer PowerShell for VS 2026からも実行できます。
+
+```powershell
+msbuild JumpListLauncher.sln /restore /m /p:Configuration=Debug /p:Platform=x64
+msbuild JumpListLauncher.sln /restore /m /p:Configuration=Release /p:Platform=x64
+```
+
+xUnitはテストエクスプローラーからも実行できます。C++のテストはTest.ps1またはartifacts/native/x64/<Configuration>/JumpCommand.Tests.exeで実行します。
+
+## dotnet CLI
+
+```powershell
+dotnet build Launcher.Managed.sln -c Debug
+dotnet test tests/Launcher.Tests/Launcher.Tests.csproj -c Debug --no-build
+dotnet run --project src/Launcher/Launcher.csproj -c Debug --no-build
+```
+
+通常のdotnet buildでも、WPFのビルド前にBuild-Native.ps1を呼び、同じ構成の最新x64ヘルパーをビルドします。ネイティブビルド失敗はC#ビルドへ伝播します。全体のBuild.ps1はC++テストも先にビルドするため、重複ビルドを内部プロパティSkipNativeBuildで抑止します。このプロパティを通常の手動ビルドで指定する必要はありません。
+
+C++を含む全体ソリューションを直接dotnet buildする運用は対象外です。Visual Studio MSBuildまたはBuild.ps1を使用してください。
+
+## 出力先と動作確認
+
+- C++: artifacts/native/x64/Debug または Release
+- WPF: src/Launcher/bin/<Configuration>/net10.0-windows
+- C#テスト: tests/Launcher.Tests/bin/<Configuration>/net10.0-windows
+- 状態: %LOCALAPPDATA%/JumpListLauncher/state.json（groupは0または1）
+- WPFログ: %LOCALAPPDATA%/JumpListLauncher/logs/ipc-<PID>.log
+- ヘルパー計測ログ: 同じlogs以下のnative-<PID>.log
+
+M1の出力先/logsにある既存ログは削除・上書きしていません。ファイルログを作成できない場合はTrace/Debug出力へ原因を記録します。保存値の破損・範囲外はグループ0へ戻し、保存失敗では動作中のグループを維持します。
+
+実WPFテストはJUMPLIST_LAUNCHER_DATA_DIRECTORYという絶対パスの環境変数で保存先をartifacts以下へ分離します。通常利用では設定する必要はありません。
+
+ビルド後、同じ構成のJumpCommand.exeをWPFとテストの出力先へ必ずコピーします。欠落時はビルドを失敗させます。x86は拒否し、C++の中間出力もx64と構成別に分離しています。
+
+WPFを起動してから別のPowerShellで:
+
+```powershell
+$helper = Join-Path (Get-Location) 'src\Launcher\bin\Debug\net10.0-windows\JumpCommand.exe'
+$commandProcess = Start-Process -FilePath $helper -ArgumentList '--next' -PassThru
+$commandProcess.WaitForExit()
+$commandProcess.ExitCode  # 成功時0
+```
+
+--prevでも同様です。WPFを閉じた後は終了コード3になります。2グループではNEXTとPREVIOUSの循環結果は同じですが、コマンド自体は別々に識別・記録しています。
+
+## タスクバー・ショートカット・実画面確認
+
+起動時の通常ウィンドウ表示は維持しました。ShowInTaskbar=trueで、標準の最小化・左クリック復元・閉じる操作を利用します。最小化中もJumpListを更新します。
+
+正しいAppUserModelIDを持つ開発用ショートカットを生成できます。
+
+```powershell
+.\scripts\Create-LauncherShortcut.ps1 -Configuration Release
+```
+
+artifacts/shortcuts/Launcher.Release.lnkを作成し、対象EXEとAppUserModelIDを読み戻して検証します。既存ファイルは上書きせず、ピン留め・ピン解除は行いません。今回生成したDebug/Releaseショートカットはそのまま使えます。別名で生成する場合は-OutputPathで新しい絶対パスを指定してください。
+
+ピン留めする場合はユーザー自身で生成ショートカットから操作してください。古いショートカットのIDが異なる場合は重複アイコンになり得ます。エージェントは既存ピンを変更しません。実際の右クリックメニュー、アプリ直接起動、更新反映、アイコン・日本語タイトル、黒窓、ピンの整合はdocs/manual-verification.mdのM2手順で確認してください。
+
+## IPC成功と計測の意味
+
+8バイトのIPC形式はM1のままです。M2のOKAYはApplyと拒否項目確認・状態確定までの成功で、Explorerの実画面反映や保存成功を保証する応答ではありません。応答喪失時の自動再送はありません。
+
+WPFはDispatcher待機、Apply、受信から応答までをStopwatchで計測します。C++はwWinMain入口から送信開始までをQueryPerformanceCounterで計測します（Windowsローダーの時間は含みません）。プロセス間の日時を引き算していません。今回の最大実測はApply約64.5ms、受信から応答約131.5msで、既存の1000ms/1500ms期限は維持しています。実画面への反映時間は別途目視確認が必要です。
+
+## review.diff
+
+```powershell
+.\scripts\Export-ReviewDiff.ps1
+```
+
+ルートのreview.diffを再生成し、サイズだけ表示します。内容の表示やハッシュ計算は行いません。
+
+スクリプトはartifacts以下の一時Gitインデックスを使用します。
+
+1. HEADがあればHEAD、コミット前なら空ツリーを基準にする。
+2. git add -Aで変更・削除・未追跡ファイルを収集する。
+3. git diff --cached --binary --output=review.diffで差分を出力する。
+4. 一時インデックスを基準に戻し、git apply --check --cachedで妥当性を確認する。差分は適用しない。
+5. 一時インデックスを削除し、GIT_INDEX_FILEを元に戻す。
+
+通常のGitインデックスと作業ツリーは変更しません。bin、obj、artifacts、実行ファイル・DLL・PDB等の成果物は.gitignoreで除外します。commit / pushは実行していません。
