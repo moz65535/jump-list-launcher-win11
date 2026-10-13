@@ -9,5 +9,6 @@ enum class ExitCode : int {
     Timeout = 4, Rejected = 5, CommunicationError = 6
 };
 std::wstring pipe_name();
+bool pipe_owner_is_current_user(void* handle);
 ExitCode send_command(Command command, const std::wstring& path, std::int64_t started_ticks = 0);
 }

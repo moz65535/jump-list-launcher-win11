@@ -27,15 +27,16 @@ public class IpcIntegrationTests
     }
     internal static string Configuration => new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
 
-    internal static async Task<int> InvokeHelper(string argument, string? dataDirectory = null)
+    internal static async Task<int> InvokeHelper(string argument, string? dataDirectory = null, bool useV2 = false)
     {
         var start = new ProcessStartInfo(Helper)
         {
             UseShellExecute = false,
             // Intentionally false: the executable itself must be a Windows-subsystem binary.
             CreateNoWindow = false,
-            ArgumentList = { argument }
         };
+        if (!useV2) start.ArgumentList.Add("--ipc-v1");
+        start.ArgumentList.Add(argument);
         start.Environment[AppDataPaths.OverrideVariable] = dataDirectory ?? Path.Combine(Root, "artifacts", "test-data", "native");
         using var process = Process.Start(start)!;
         try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); }

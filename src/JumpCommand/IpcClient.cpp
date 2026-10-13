@@ -145,6 +145,7 @@ std::wstring pipe_name() {
     return L"\\\\.\\pipe\\JumpListLauncher.v1." + std::wstring(static_cast<wchar_t*>(sid.value))
         + L".session-" + std::to_wstring(session);
 }
+bool pipe_owner_is_current_user(void* handle) { return owner_is_current_user(handle); }
 ExitCode send_command(Command command, const std::wstring& path, std::int64_t started_ticks) {
     Timing timing(started_ticks);
     const char* request = command == Command::Next ? "JLC1NEXT"

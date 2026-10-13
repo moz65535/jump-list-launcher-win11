@@ -58,7 +58,7 @@ public sealed class CommandPipeServer : IAsyncDisposable
     private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int informationClass,
         IntPtr buffer, int bufferLength, out int returnLength);
 
-    internal static NamedPipeServerStream CreateSecuredPipe(string name)
+    internal static NamedPipeServerStream CreateSecuredPipe(string name, PipeTransmissionMode mode = PipeTransmissionMode.Message)
     {
         using var identity = WindowsIdentity.GetCurrent();
         var security = new PipeSecurity();
@@ -71,7 +71,7 @@ public sealed class CommandPipeServer : IAsyncDisposable
         try
         {
             return NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 1,
-                PipeTransmissionMode.Message, PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance,
+                mode, PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance,
                 64, 64, security, HandleInheritability.None);
         }
         catch (IOException exception) when ((exception.HResult & 0xffff) == 231)

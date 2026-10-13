@@ -53,3 +53,19 @@ GroupStateStoreはLOCALAPPDATAのJSONを一時ファイルと同じディレク�
 計測には同一プロセス内の単調時計のみを使います。受信→Dispatcher、Apply、受信→応答はStopwatch、ヘルパーのwWinMain→送信はQueryPerformanceCounterです。プロトコルとIPC期限は維持しています。
 
 ショートカット生成スクリプトはAppIdentity.csの定義を読み、IShellLink/IPropertyStoreで対象とAppUserModelIDを設定して読み戻します。タスクバーの内部データや既存ピンは操作しません。
+
+## M3-A / M3-Bによる更新（2026-10-13）
+
+上記のM2状態保存説明は旧方式です。現在の正本はJsonSettingsStoreのsettings.jsonで、
+旧state.jsonは初回移行時に読むだけです。不正・未対応版の設定は初期化せず保護します。
+保存例外で確定済みのShellと内部状態を戻さないM3-A-R1の処理を維持しています。
+
+Appは設定・Shell・IPCの作成前にユーザー/セッション単位のSingleInstanceを所有します。
+二重起動はログや設定を作らず終了します。通常起動は通常表示、--backgroundは最小化表示です。
+v1とIpcV2Serverは別のパイプを扱い、グループ変更は同じChangeGroup経路をDispatcherで実行します。
+フレーム読込・Hello・認証はUIスレッドに送らず、JumpList.Applyだけが従来どおりUI上で動きます。
+終了時は両サーバーをキャンセルして待ち、UIスレッドでMutexを解放します。
+
+ネイティブ側はv2交渉後に業務要求を最大1回送ります。自動起動ゲートは本体Mutexとは別物です。
+起動判断をゲート内で再確認し、明示的な隣接Launcher.exeだけを起動します。
+詳しいタイムアウト・応答不明時の扱い・保証限界は[m3-b.md](m3-b.md)を参照してください。

@@ -32,12 +32,15 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <AdditionalDependencies>Shell32.lib;Advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Shell32.lib;Advapi32.lib;Ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
     <ClCompile Include="IpcClient.cpp" />
+    <ClCompile Include="IpcV2Client.cpp" />
+    <ClInclude Include="IpcV2Client.h" />
+    <ClInclude Include="Json.h" />
     <ClInclude Include="CommandLine.h" />
     <ClInclude Include="IpcClient.h" />
   </ItemGroup>

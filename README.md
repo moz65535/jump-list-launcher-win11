@@ -1,6 +1,17 @@
 # JumpList Launcher for Windows 11
 
-Windows 11 x64 / .NET 10 WPF / C++20 Win32 のPoCです。2026-10-12にM1のIPCとM2のWindows標準JumpList統合を実装しました。実画面の目視確認は未完了です。
+Windows 11 x64 / .NET 10 WPF / C++20 Win32 のPoCです。M3-Aは2026-10-13に正式PASS。
+M3-BではIPC v2、単一インスタンス、ヘルパーからの未起動時復旧を追加しました。M3-Bの外部レビュー・手動確認は未完了です。
+
+## 現在のM3-B構成
+
+通常の`--next`/`--prev`はHello交換付きv2を優先し、停止中なら同じ出力フォルダのLauncher.exeを
+`--background`で起動します。バックグラウンド起動は最小化し、タスクバーボタンを維持します。
+旧v1は別エンドポイントで維持。`--run-item GUID`はID検証と拒否応答までで、実起動はM3-C待ちです。
+設定の正本はsettings.jsonです。既存state.jsonは削除・更新しません。
+
+詳細は[docs/m3-b.md](docs/m3-b.md)、手動手順は[docs/m3-b-smoke.md](docs/m3-b-smoke.md)を参照してください。
+以下のM2章は履歴として残しています。M3-Bとの相違は上記文書を正本とします。
 
 ## 現在の機能（M2）
 

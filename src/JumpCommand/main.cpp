@@ -4,6 +4,7 @@
 #include <string>
 #include "CommandLine.h"
 #include "IpcClient.h"
+#include "IpcV2Client.h"
 
 namespace {
 void output(DWORD stream, const std::string& text) {
@@ -21,7 +22,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int argc = 0;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return static_cast<int>(jump_command::ExitCode::InvalidArguments);
-    const auto command = jump_command::parse(argc, argv);
+    const bool legacy = argc == 3 && std::wstring_view(argv[1]) == L"--ipc-v1";
+    const wchar_t* legacyArgs[] = { argv[0], legacy ? argv[2] : L"" };
+    const auto command = jump_command::parse(legacy ? 2 : argc, legacy ? legacyArgs : argv);
+    const auto item = command == jump_command::Command::RunItem ? std::wstring(argv[2]) : std::wstring();
     LocalFree(argv);
     using jump_command::Command;
     if (command == Command::Invalid) {
@@ -35,11 +39,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (command == Command::Help) {
         output(STD_OUTPUT_HANDLE, "JumpCommand for Windows 11 (process "
             + std::to_string(GetCurrentProcessId()) + ")\n"
-            "Usage: JumpCommand.exe [--help | -h | --version | --next | --prev]\n");
+            "Usage: JumpCommand.exe [--help | -h | --version | --next | --prev | --run-item GUID]\n");
         return 0;
     }
     try {
-        return static_cast<int>(jump_command::send_command(command, jump_command::pipe_name(), started.QuadPart));
+        if (legacy) {
+            if (command != Command::Next && command != Command::Previous) return static_cast<int>(jump_command::ExitCode::InvalidArguments);
+            return static_cast<int>(jump_command::send_command(command, jump_command::pipe_name(), started.QuadPart));
+        }
+        return static_cast<int>(jump_command::send_preferred(command, item));
     }
     catch (...) {
         // Short-lived native helper: any initialization failure is an observable exit code.
