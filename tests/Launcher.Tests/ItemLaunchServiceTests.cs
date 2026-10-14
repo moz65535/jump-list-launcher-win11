@@ -71,7 +71,7 @@ public sealed class ItemLaunchServiceTests
         Assert.Equal(Path.GetDirectoryName(item.Target), result.RootElement.GetProperty("directory").GetString());
     }
     [Theory]
-    [InlineData(TargetType.Shortcut)] [InlineData(TargetType.InternetShortcut)] [InlineData(TargetType.Uri)]
+    [InlineData(TargetType.InternetShortcut)] [InlineData(TargetType.Uri)]
     [InlineData(TargetType.Folder)] [InlineData(TargetType.KnownFolder)] [InlineData(TargetType.ShellItem)]
     public void OtherTargetKindsNeverStart(TargetType type)
     {

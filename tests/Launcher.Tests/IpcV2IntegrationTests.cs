@@ -427,7 +427,7 @@ public sealed class IpcV2IntegrationTests
         finally { if (launched is not null) { await Close(launched); launched.Dispose(); } }
     }
     [Fact]
-    public async Task RealWpfV2CyclesThreeGroupsAndRejectsRunItemWithoutLaunching()
+    public async Task RealWpfV2CyclesThreeGroupsAndRejectsInvalidShortcutReference()
     {
         var data = Data();
         var groups = new GroupController();
@@ -435,6 +435,7 @@ public sealed class IpcV2IntegrationTests
         groups.MoveItemToGroup(M2Settings.ItemIds[0], third);
         var initial = groups.Settings;
         var store = new JsonSettingsStore(data, _ => { });
+        // Keep the sample EXE path deliberately: Shortcut requires an absolute .lnk reference.
         Assert.True(store.Save(initial with { Items = initial.Items.Select(i => i.Id == M2Settings.ItemIds[0] ? i with { Enabled = false }
             : i.Id == M2Settings.ItemIds[1] ? i with { TargetType = TargetType.Shortcut } : i).ToArray() }).Success);
         using var process = Start(data, true);
@@ -447,7 +448,7 @@ public sealed class IpcV2IntegrationTests
                 Assert.Equal("accepted", reply.RootElement.GetProperty("status").GetString());
                 Assert.Equal(step.Item2, store.Load().Settings!.ActiveGroupId);
             }
-            foreach (var item in new[] { (Guid.NewGuid(), "ItemNotFound"), (M2Settings.ItemIds[0], "ItemDisabled"), (M2Settings.ItemIds[1], "UnsupportedCommand") })
+            foreach (var item in new[] { (Guid.NewGuid(), "ItemNotFound"), (M2Settings.ItemIds[0], "ItemDisabled"), (M2Settings.ItemIds[1], "LaunchRejected") })
             {
                 using var reply = await Exchange(IpcV2Protocol.PipeName, IpcV2ProtocolTests.Request("RunItem", payload: new { itemId = item.Item1 }));
                 Assert.Equal("rejected", reply.RootElement.GetProperty("status").GetString());
@@ -551,11 +552,17 @@ public sealed class IpcV2IntegrationTests
         Assert.False(Directory.Exists(data));
     }
     [Fact]
-    public async Task NativeRunItemValidGuidGetsExplicitUnsupportedResponse()
+    public async Task NativeRunItemValidGuidGetsExplicitUnsupportedFolderResponse()
     {
         var settings = M2Settings.Create();
-        var groups = new GroupController(settings with { Items = settings.Items.Select(i => i with { TargetType = TargetType.Shortcut }).ToArray() });
-        var launches = new ItemLaunchService(_ => throw new InvalidOperationException("Unsupported targets must not start."));
+        // Folder is a valid model target but remains unsupported after Shortcut support in C2a.
+        var folder = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        Assert.True(Directory.Exists(folder));
+        settings = settings with { Items = settings.Items.Select(i => i with
+            { TargetType = TargetType.Folder, Target = folder, WorkingDirectory = null }).ToArray() };
+        SettingsValidation.EnsureValid(settings);
+        var groups = new GroupController(settings);
+        var launches = new ItemLaunchService(_ => throw new Xunit.Sdk.XunitException("Unsupported folder reached process start."));
         var calls = 0;
         await using var server = new IpcV2Server(new((request, _) =>
         {

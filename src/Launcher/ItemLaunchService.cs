@@ -1,11 +1,17 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace Launcher;
 
 public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = null, Action<string>? log = null)
 {
+    private readonly Func<string, ShellLinkTarget> readShortcut = ShellLinkReader.Read;
+    internal ItemLaunchService(Func<string, ShellLinkTarget> readShortcut,
+        Func<ProcessStartInfo, Process?>? start, Action<string>? log = null) : this(start, log)
+        => this.readShortcut = readShortcut;
+
     public IpcReply Launch(LauncherSettings settings, IpcRequest request, CancellationToken cancellation = default)
     {
         cancellation.ThrowIfCancellationRequested();
@@ -17,10 +23,41 @@ public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = 
         if (!item.Enabled) return Reject("ItemDisabled", "The requested item is disabled.");
         if (!settings.Groups.Any(g => g.Id == item.GroupId && g.Enabled))
             return Reject("LaunchRejected", "The item's group is disabled.");
-        if (item.TargetType != TargetType.Executable) return Reject("UnsupportedCommand", "Only executable targets are supported.");
+        if (item.TargetType is not (TargetType.Executable or TargetType.Shortcut))
+            return Reject("UnsupportedCommand", "Only executable and reference shortcut targets are supported.");
         if (item.RunAsAdministrator) return Reject("LaunchRejected", "Administrator launch is not supported.");
-        if (item.ShortcutMode != ShortcutMode.Reference || !string.IsNullOrEmpty(item.SourceShortcutPath))
-            return Reject("LaunchRejected", "Shortcut resolution is not supported.");
+        if (item.ShortcutMode != ShortcutMode.Reference)
+            return Reject("LaunchRejected", "Shortcut import is not supported.");
+        if (item.TargetType == TargetType.Shortcut)
+        {
+            if (string.IsNullOrWhiteSpace(item.Target) || item.Target.Contains('\0') || !Path.IsPathFullyQualified(item.Target) ||
+                !string.Equals(Path.GetExtension(item.Target), ".lnk", StringComparison.OrdinalIgnoreCase))
+                return Reject("LaunchRejected", "An absolute .lnk path is required.");
+            if (!string.IsNullOrEmpty(item.SourceShortcutPath) && !string.Equals(item.SourceShortcutPath, item.Target, StringComparison.OrdinalIgnoreCase))
+                return Reject("LaunchRejected", "Conflicting shortcut source paths are not supported.");
+            // Schema v1 has no presence markers for overrides: never infer an override from defaults.
+            if (item.Arguments != "" || !string.IsNullOrEmpty(item.WorkingDirectory) || item.WindowState != LaunchWindowState.Normal)
+                return Reject("LaunchRejected", "Shortcut setting overrides are not supported by schema v1.");
+            if (!File.Exists(item.Target)) return Reject("TargetNotFound", "The shortcut does not exist.");
+            try
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var link = readShortcut(item.Target);
+                if ((link.Flags & ShellLinkReader.RunAsUser) != 0)
+                    return Reject("LaunchRejected", "Administrator shortcut launch is not supported.");
+                if ((link.Flags & ShellLinkReader.SpecialLaunchFlags) != 0)
+                    return Reject("LaunchRejected", "Special shortcut activation is not supported.");
+                item = item with { Target = link.Target, Arguments = link.Arguments,
+                    WorkingDirectory = link.WorkingDirectory, WindowState = link.WindowState };
+            }
+            catch (Exception error) when (error is COMException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+            {
+                log?.Invoke($"RunItem request={request.RequestId} item={item.Id} shortcut failed: {error}");
+                return Reject(error is UnauthorizedAccessException ? "AccessDenied" : "LaunchRejected", "The shortcut could not be read safely.");
+            }
+        }
+        else if (!string.IsNullOrEmpty(item.SourceShortcutPath))
+            return Reject("LaunchRejected", "Executable items cannot reference a source shortcut.");
         if (!Enum.IsDefined(item.WindowState)) return Reject("LaunchRejected", "Unsupported window state.");
         if (string.IsNullOrWhiteSpace(item.Target) || item.Target.Contains('\0') || !Path.IsPathFullyQualified(item.Target) ||
             !string.Equals(Path.GetExtension(item.Target), ".exe", StringComparison.OrdinalIgnoreCase))

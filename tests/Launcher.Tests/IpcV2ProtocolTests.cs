@@ -193,7 +193,7 @@ public class IpcV2ProtocolTests
     public void RunItemSeparatesMissingDisabledAndUnsupportedTargets()
     {
         var settings = M2Settings.Create();
-        var groups = new GroupController(settings with { Items = settings.Items.Select((i, n) => i with { Enabled = n != 0, TargetType = TargetType.Shortcut }).ToArray() });
+        var groups = new GroupController(settings with { Items = settings.Items.Select((i, n) => i with { Enabled = n != 0, TargetType = TargetType.InternetShortcut }).ToArray() });
         var launches = new ItemLaunchService(_ => throw new InvalidOperationException("Unsupported targets must not start."));
         Assert.Equal("ItemNotFound", IpcV2Dispatcher.RunItem(groups, new(Guid.NewGuid(), "RunItem", Guid.NewGuid()), launches).Error!.Code);
         Assert.Equal("ItemDisabled", IpcV2Dispatcher.RunItem(groups, new(Guid.NewGuid(), "RunItem", settings.Items[0].Id), launches).Error!.Code);
