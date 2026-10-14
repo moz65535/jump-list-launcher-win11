@@ -71,13 +71,22 @@ public sealed class ItemLaunchServiceTests
         Assert.Equal(Path.GetDirectoryName(item.Target), result.RootElement.GetProperty("directory").GetString());
     }
     [Theory]
-    [InlineData(TargetType.InternetShortcut)] [InlineData(TargetType.Uri)]
     [InlineData(TargetType.Folder)] [InlineData(TargetType.KnownFolder)] [InlineData(TargetType.ShellItem)]
     public void OtherTargetKindsNeverStart(TargetType type)
     {
         var settings = Settings();
         var reply = NeverStart().Launch(settings with { Items = [settings.Items[0] with { TargetType = type }] }, Request());
         Assert.Equal("UnsupportedCommand", reply.Error!.Code);
+        Assert.Equal("rejected", reply.Status);
+    }
+    [Theory]
+    [InlineData(TargetType.Uri)] [InlineData(TargetType.InternetShortcut)]
+    public void ShellTargetKindsWithExecutablePathsNeverStart(TargetType type)
+    {
+        var settings = Settings();
+        var item = settings.Items[0] with { TargetType = type, Arguments = "", WorkingDirectory = null };
+        var reply = NeverStart().Launch(settings with { Items = [item] }, Request());
+        Assert.Equal("LaunchRejected", reply.Error!.Code);
         Assert.Equal("rejected", reply.Status);
     }
     [Fact]
