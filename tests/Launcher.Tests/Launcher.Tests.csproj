@@ -20,7 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/Launcher/Launcher.csproj" />
-    <ProjectReference Include="../LaunchProbe/LaunchProbe.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../LaunchProbe/LaunchProbe.csproj" />
   </ItemGroup>
 
   <Target Name="CopyLaunchProbe" AfterTargets="Build">

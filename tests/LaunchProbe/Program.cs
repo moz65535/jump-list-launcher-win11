@@ -20,13 +20,20 @@ internal static class Program
     {
         if (args.Length < 1) return 2;
         GetStartupInfoW(out var info);
+        var token = TokenObserver.Read();
         // One atomic publication per launch; all files are in the test's isolated directory.
         var output = Path.Combine(args[0], $"launch-{Environment.ProcessId}.json");
         var temporary = output + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(new
         {
             arguments = args.Skip(1).ToArray(), directory = Environment.CurrentDirectory,
-            flags = info.Flags, showWindow = info.ShowWindow
+            flags = info.Flags, showWindow = info.ShowWindow,
+            processId = Environment.ProcessId,
+            tokenElevationSucceeded = token.TokenElevationSucceeded, isElevated = token.IsElevated,
+            tokenElevationError = token.TokenElevationError,
+            administratorEnabledSucceeded = token.AdministratorEnabledSucceeded,
+            isAdministratorEnabled = token.IsAdministratorEnabled,
+            administratorEnabledError = token.AdministratorEnabledError
         }));
         File.Move(temporary, output);
         return 17; // OS acceptance must not depend on the later exit code.
