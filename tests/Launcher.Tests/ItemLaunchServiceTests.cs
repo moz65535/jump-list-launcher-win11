@@ -99,7 +99,7 @@ public sealed class ItemLaunchServiceTests
         Assert.Equal(Path.GetDirectoryName(item.Target), result.RootElement.GetProperty("directory").GetString());
     }
     [Theory]
-    [InlineData((TargetType)99)] [InlineData(TargetType.ShellItem)]
+    [InlineData((TargetType)99)] [InlineData((TargetType)(-1))]
     public void OtherTargetKindsNeverStart(TargetType type)
     {
         var settings = Settings();

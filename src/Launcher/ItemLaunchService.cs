@@ -10,6 +10,9 @@ public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = 
     private readonly Func<string, ShellLinkTarget> readShortcut = ShellLinkReader.Read;
     private readonly Func<string, bool> directoryExists = Directory.Exists;
     private readonly Action<Guid, CancellationToken> openKnownFolder = (id, token) => KnownFolderShell.Open(id, token);
+    private readonly Action<string, CancellationToken> openShellItem = (name, token) => KnownFolderShell.OpenShellItem(name, token);
+    internal ItemLaunchService(Action<string, CancellationToken> openShellItem, Action<string>? log = null) : this((Func<ProcessStartInfo, Process?>?)null, log)
+        => this.openShellItem = openShellItem;
     internal ItemLaunchService(Action<Guid, CancellationToken> openKnownFolder, Action<string>? log = null) : this((Func<ProcessStartInfo, Process?>?)null, log)
         => this.openKnownFolder = openKnownFolder;
     internal ItemLaunchService(Func<string, ShellLinkTarget> readShortcut,
@@ -30,13 +33,13 @@ public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = 
         if (!item.Enabled) return Reject("ItemDisabled", "The requested item is disabled.");
         if (!settings.Groups.Any(g => g.Id == item.GroupId && g.Enabled))
             return Reject("LaunchRejected", "The item's group is disabled.");
-        if (item.TargetType is not (TargetType.Executable or TargetType.Shortcut or TargetType.Uri or TargetType.InternetShortcut or TargetType.Folder or TargetType.KnownFolder))
+        if (item.TargetType is not (TargetType.Executable or TargetType.Shortcut or TargetType.Uri or TargetType.InternetShortcut or TargetType.Folder or TargetType.KnownFolder or TargetType.ShellItem))
             return Reject("UnsupportedCommand", "This target type is not supported.");
         if (item.RunAsAdministrator) return Reject("LaunchRejected", "Administrator launch is not supported.");
         if (item.ShortcutMode != ShortcutMode.Reference)
             return Reject("LaunchRejected", "Shortcut import is not supported.");
-        if (item.TargetType == TargetType.KnownFolder)
-            return LaunchKnownFolder(item, request, cancellation);
+        if (item.TargetType is TargetType.KnownFolder or TargetType.ShellItem)
+            return LaunchPidlItem(item, request, cancellation);
         if (item.TargetType is TargetType.Uri or TargetType.InternetShortcut or TargetType.Folder)
             return LaunchShellItem(item, request, cancellation);
         if (item.TargetType == TargetType.Shortcut)
@@ -114,41 +117,45 @@ public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = 
         }
     }
 
-    private IpcReply LaunchKnownFolder(LauncherItem item, IpcRequest request, CancellationToken cancellation)
+    private IpcReply LaunchPidlItem(LauncherItem item, IpcRequest request, CancellationToken cancellation)
     {
         IpcReply Reject(string code, string message) => IpcReply.Reject(request.RequestId, code, message);
         if (item.Arguments != "" || !string.IsNullOrEmpty(item.WorkingDirectory) ||
             item.WindowState != LaunchWindowState.Normal || !string.IsNullOrEmpty(item.SourceShortcutPath))
-            return Reject("LaunchRejected", "KnownFolder requires no arguments, working directory or source shortcut, and Normal window state.");
-        if (item.Target is null || item.Target.Any(char.IsWhiteSpace) || item.Target.Any(char.IsControl) ||
-            !(Guid.TryParseExact(item.Target, "D", out var id) || Guid.TryParseExact(item.Target, "B", out id)) || id == Guid.Empty)
+            return Reject("LaunchRejected", "PIDL targets require no arguments, working directory or source shortcut, and Normal window state.");
+        Guid id = default;
+        if (item.TargetType == TargetType.KnownFolder && (item.Target is null || item.Target.Any(char.IsWhiteSpace) || item.Target.Any(char.IsControl) ||
+            !(Guid.TryParseExact(item.Target, "D", out id) || Guid.TryParseExact(item.Target, "B", out id)) || id == Guid.Empty))
             return Reject("LaunchRejected", "A nonempty KnownFolder GUID in D or B format is required.");
+        if (item.TargetType == TargetType.ShellItem && !ShellParsingName.IsValid(item.Target))
+            return Reject("LaunchRejected", "An explicit Shell parsing name is required.");
         try
         {
             cancellation.ThrowIfCancellationRequested();
-            openKnownFolder(id, cancellation);
+            if (item.TargetType == TargetType.KnownFolder) openKnownFolder(id, cancellation);
+            else openShellItem(item.Target, cancellation);
             // Shell acceptance does not confirm Explorer display completion.
             return IpcReply.Accepted(request.RequestId);
         }
         catch (KnownFolderResolutionException error)
         {
-            log?.Invoke($"RunItem request={request.RequestId} item={item.Id} KnownFolder resolution: {error}");
-            return Reject(error.Code, "The KnownFolder could not be resolved safely.");
+            log?.Invoke($"RunItem request={request.RequestId} item={item.Id} {item.TargetType} resolution: {error}");
+            return Reject(error.Code, "The Shell folder could not be resolved safely.");
         }
         catch (Win32Exception error)
         {
-            log?.Invoke($"RunItem request={request.RequestId} item={item.Id} KnownFolder shell win32={error.NativeErrorCode}");
+            log?.Invoke($"RunItem request={request.RequestId} item={item.Id} {item.TargetType} shell win32={error.NativeErrorCode}");
             var code = error.NativeErrorCode switch
             {
                 2 or 3 => "TargetNotFound", 5 => "AccessDenied", 740 => "LaunchRejected",
                 1223 => "UacCancelled", _ => "LaunchFailed"
             };
-            return Reject(code, "The OS rejected the KnownFolder Shell launch.") with { Status = "failed" };
+            return Reject(code, "The OS rejected the folder Shell launch.") with { Status = "failed" };
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
         {
-            log?.Invoke($"RunItem request={request.RequestId} item={item.Id} KnownFolder failed: {error}");
-            return Reject(error is UnauthorizedAccessException ? "AccessDenied" : "LaunchFailed", "KnownFolder launch failed.") with { Status = "failed" };
+            log?.Invoke($"RunItem request={request.RequestId} item={item.Id} {item.TargetType} failed: {error}");
+            return Reject(error is UnauthorizedAccessException ? "AccessDenied" : "LaunchFailed", "Shell folder launch failed.") with { Status = "failed" };
         }
     }
 

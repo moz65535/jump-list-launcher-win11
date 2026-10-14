@@ -14,20 +14,40 @@ internal static class KnownFolderShell
 {
     internal const uint FolderAttribute = 0x20000000; // SFGAO_FOLDER
     private const uint LinkAttribute = 0x00010000; // Do not follow a Shell link to another object.
+    private const uint StreamAttribute = 0x00400000; // Reject file/container ambiguity for parsed Shell items.
+    internal delegate int ResolveIdList(out IntPtr pidl);
 
     // A short-lived STA keeps COM objects and PIDL ownership on the same thread, even
     // when IPC dispatch runs on a thread-pool MTA. NOASYNC completes the Shell request
     // before that thread exits; it does not wait for a window to become visible.
     internal static void Open(Guid id, CancellationToken cancellation,
         Action<ExecuteInfo>? execute = null)
+        => OpenCore((out IntPtr pidl) => SHGetKnownFolderIDList(in id, 0, IntPtr.Zero, out pidl),
+            false, cancellation, execute);
+
+    internal static void OpenShellItem(string name, CancellationToken cancellation,
+        Action<ExecuteInfo>? execute = null, ResolveIdList? resolve = null,
+        Action<IntPtr>? validate = null)
+    {
+        if (!ShellParsingName.IsValid(name))
+            throw new KnownFolderResolutionException("LaunchRejected", 0, "An explicit Shell parsing name is required.");
+        // Shell's protocol parser accepts CLSID-relative children that the desktop
+        // parser may reject without this prefix. This remains namespace parsing only.
+        var parsingName = name.StartsWith("::", StringComparison.Ordinal) ? "shell:" + name : name;
+        OpenCore(resolve ?? ((out IntPtr pidl) => SHParseDisplayName(parsingName, IntPtr.Zero, out pidl, 0, out _)),
+            true, cancellation, execute, validate);
+    }
+
+    private static void OpenCore(ResolveIdList resolve, bool rejectStreams, CancellationToken cancellation,
+        Action<ExecuteInfo>? execute, Action<IntPtr>? validate = null)
     {
         cancellation.ThrowIfCancellationRequested();
         ExceptionDispatchInfo? failure = null;
         var thread = new Thread(() =>
         {
-            try { OpenOnSta(id, cancellation, execute ?? Execute); }
+            try { OpenOnSta(resolve, rejectStreams, cancellation, execute ?? Execute, validate); }
             catch (Exception error) { failure = ExceptionDispatchInfo.Capture(error); }
-        }) { IsBackground = true, Name = "KnownFolder Shell" };
+        }) { IsBackground = true, Name = "Folder Shell" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         // Do not abandon a live side effect on cancellation: the IPC request ID stays
@@ -36,7 +56,8 @@ internal static class KnownFolderShell
         failure?.Throw();
     }
 
-    private static void OpenOnSta(Guid id, CancellationToken cancellation, Action<ExecuteInfo> execute)
+    private static void OpenOnSta(ResolveIdList resolve, bool rejectStreams, CancellationToken cancellation,
+        Action<ExecuteInfo> execute, Action<IntPtr>? validate)
     {
         var hr = CoInitializeEx(IntPtr.Zero, 0x2 | 0x4); // STA | DISABLE_OLE1DDE
         Marshal.ThrowExceptionForHR(hr);
@@ -44,11 +65,12 @@ internal static class KnownFolderShell
         try
         {
             cancellation.ThrowIfCancellationRequested();
-            hr = SHGetKnownFolderIDList(in id, 0, IntPtr.Zero, out pidl);
+            hr = resolve(out pidl);
             CheckResolution(hr);
             if (pidl == IntPtr.Zero)
                 throw new KnownFolderResolutionException("TargetNotFound", hr, "No PIDL returned.");
-            ValidateFolder(pidl);
+            if (validate is null) ValidateFolder(pidl, rejectStreams);
+            else validate(pidl);
             cancellation.ThrowIfCancellationRequested();
             execute(new ExecuteInfo
             {
@@ -63,26 +85,27 @@ internal static class KnownFolderShell
         }
     }
 
-    internal static void ValidateFolder(IntPtr pidl)
+    internal static void ValidateFolder(IntPtr pidl, bool rejectStreams = false)
     {
         IShellItem? item = null;
         try
         {
             var iid = typeof(IShellItem).GUID;
             CheckResolution(SHCreateItemFromIDList(pidl, in iid, out item));
-            CheckResolution(item.GetAttributes(FolderAttribute | LinkAttribute, out var attributes));
-            EnsureFolder(attributes);
+            CheckResolution(item.GetAttributes(FolderAttribute | LinkAttribute | (rejectStreams ? StreamAttribute : 0), out var attributes));
+            EnsureFolder(attributes, rejectStreams);
         }
         finally { if (item is not null) Marshal.FinalReleaseComObject(item); }
     }
 
-    internal static void EnsureFolder(uint attributes)
+    internal static void EnsureFolder(uint attributes, bool rejectStreams = false)
     {
-        if ((attributes & FolderAttribute) == 0 || (attributes & LinkAttribute) != 0)
+        if ((attributes & FolderAttribute) == 0 || (attributes & LinkAttribute) != 0 ||
+            (rejectStreams && (attributes & StreamAttribute) != 0))
             throw new KnownFolderResolutionException("LaunchRejected", 0, "The resolved object is not a direct folder.");
     }
 
-    private static void CheckResolution(int hr)
+    internal static void CheckResolution(int hr)
     {
         if (hr >= 0) return;
         var code = hr switch
@@ -132,6 +155,8 @@ internal static class KnownFolderShell
     [DllImport("ole32.dll")] private static extern int CoInitializeEx(IntPtr reserved, uint flags);
     [DllImport("ole32.dll")] private static extern void CoUninitialize();
     [DllImport("shell32.dll")] private static extern int SHGetKnownFolderIDList(in Guid id, uint flags, IntPtr token, out IntPtr pidl);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SHParseDisplayName(string name, IntPtr context, out IntPtr pidl, uint mask, out uint attributes);
     [DllImport("shell32.dll")] private static extern int SHCreateItemFromIDList(IntPtr pidl, in Guid iid, [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)] private static extern bool ShellExecuteExW(ref ExecuteInfo info);

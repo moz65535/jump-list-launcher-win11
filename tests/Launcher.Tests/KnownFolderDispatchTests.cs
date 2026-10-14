@@ -12,17 +12,30 @@ namespace Launcher.Tests;
 public sealed class KnownFolderDispatchTests
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(8);
-    private static LauncherSettings Settings()
+    private static LauncherSettings Settings(TargetType type = TargetType.KnownFolder)
     {
         var basis = M2Settings.Create();
         return basis with { Items = [basis.Items[0] with
         {
-            TargetType = TargetType.KnownFolder, Target = "5E6C858F-0E22-4760-9AFE-EA3317B67173",
+            TargetType = type, Target = type == TargetType.KnownFolder ? "5E6C858F-0E22-4760-9AFE-EA3317B67173" : "shell:MyComputerFolder",
             Arguments = "", WorkingDirectory = null
         }] };
     }
     private static IpcRequest Request(string command = "RunItem") =>
         new(Guid.NewGuid(), command, command == "RunItem" ? M2Settings.ItemIds[0] : null);
+
+    private static ItemLaunchService NativeService(TargetType type, Action<KnownFolderShell.ExecuteInfo> execute, int uiThread = 0)
+        => type == TargetType.KnownFolder
+            ? new(openKnownFolder: (id, token) =>
+            {
+                Assert.NotEqual(uiThread, Environment.CurrentManagedThreadId);
+                KnownFolderShell.Open(id, token, execute);
+            })
+            : new(openShellItem: (name, token) =>
+            {
+                Assert.NotEqual(uiThread, Environment.CurrentManagedThreadId);
+                KnownFolderShell.OpenShellItem(name, token, execute);
+            });
 
     private sealed class UiThread : IAsyncDisposable
     {
@@ -55,9 +68,11 @@ public sealed class KnownFolderDispatchTests
     }
 
     [Theory]
-    [InlineData(false, false)] [InlineData(false, true)]
-    [InlineData(true, false)] [InlineData(true, true)]
-    public async Task DelayedNativeShellKeepsUiAndNavigationResponsiveAndRetainsRequestAcrossTimeout(bool timeout, bool fail)
+    [InlineData(TargetType.KnownFolder, false, false)] [InlineData(TargetType.KnownFolder, false, true)]
+    [InlineData(TargetType.KnownFolder, true, false)] [InlineData(TargetType.KnownFolder, true, true)]
+    [InlineData(TargetType.ShellItem, false, false)] [InlineData(TargetType.ShellItem, false, true)]
+    [InlineData(TargetType.ShellItem, true, false)] [InlineData(TargetType.ShellItem, true, true)]
+    public async Task DelayedNativeShellKeepsUiAndNavigationResponsiveAndRetainsRequestAcrossTimeout(TargetType type, bool timeout, bool fail)
     {
         await using var host = new UiThread();
         var ui = await host.Ready;
@@ -67,25 +82,21 @@ public sealed class KnownFolderDispatchTests
         var calls = 0;
         var nativeThread = 0;
         var uiThread = await ui.InvokeAsync(() => Environment.CurrentManagedThreadId).Task.WaitAsync(Deadline);
-        var launch = new ItemLaunchService(openKnownFolder: (id, token) =>
+        var launch = NativeService(type, info =>
         {
-            Assert.NotEqual(uiThread, Environment.CurrentManagedThreadId);
-            KnownFolderShell.Open(id, token, info =>
+            Interlocked.Increment(ref calls);
+            nativeThread = Environment.CurrentManagedThreadId;
+            Assert.NotEqual(uiThread, nativeThread);
+            Assert.Equal(ApartmentState.STA, Thread.CurrentThread.GetApartmentState());
+            Assert.NotEqual(IntPtr.Zero, info.IdList);
+            started.Set();
+            try
             {
-                Interlocked.Increment(ref calls);
-                nativeThread = Environment.CurrentManagedThreadId;
-                Assert.NotEqual(uiThread, nativeThread);
-                Assert.Equal(ApartmentState.STA, Thread.CurrentThread.GetApartmentState());
-                Assert.NotEqual(IntPtr.Zero, info.IdList);
-                started.Set();
-                try
-                {
-                    if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Shell test was not released.");
-                    if (fail) throw new Win32Exception(5);
-                }
-                finally { exited.Set(); }
-            });
-        });
+                if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Shell test was not released.");
+                if (fail) throw new Win32Exception(5);
+            }
+            finally { exited.Set(); }
+        }, uiThread);
         var store = new MemoryStore();
         var applyCalls = 0;
         GroupController groups = null!;
@@ -93,7 +104,7 @@ public sealed class KnownFolderDispatchTests
         RunItemDispatch routes = null!;
         await ui.InvokeAsync(() =>
         {
-            groups = new GroupController(Settings());
+            groups = new GroupController(Settings(type));
             var lists = new JumpListService(groups,
                 new M2JumpTasksAdapter(new SampleJumpTasks(IpcIntegrationTests.Helper)), store,
                 _ => { Assert.True(ui.CheckAccess()); applyCalls++; }, _ => { });
@@ -204,26 +215,27 @@ public sealed class KnownFolderDispatchTests
         }
     }
 
-    [Fact]
-    public async Task RealPipeDeadlineKeepsLaunchReservedWhileV1NavigationAndShutdownRemainResponsive()
+    [Theory]
+    [InlineData(TargetType.KnownFolder)] [InlineData(TargetType.ShellItem)]
+    public async Task RealPipeDeadlineKeepsLaunchReservedWhileV1NavigationAndShutdownRemainResponsive(TargetType type)
     {
         await using var host = new UiThread();
         var ui = await host.Ready;
         using var started = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         var calls = 0;
-        var launch = new ItemLaunchService(openKnownFolder: (id, token) => KnownFolderShell.Open(id, token, _ =>
+        var launch = NativeService(type, _ =>
         {
             Interlocked.Increment(ref calls);
             started.Set();
             if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Pipe test Shell was not released.");
-        }));
+        });
         GroupController groups = null!;
         MainWindow window = null!;
         RunItemDispatch routes = null!;
         await ui.InvokeAsync(() =>
         {
-            groups = new GroupController(Settings());
+            groups = new GroupController(Settings(type));
             var lists = new JumpListService(groups, new M2JumpTasksAdapter(new SampleJumpTasks(IpcIntegrationTests.Helper)),
                 new MemoryStore(), _ => Assert.True(ui.CheckAccess()), _ => { });
             window = new MainWindow(groups, lists);

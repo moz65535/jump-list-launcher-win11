@@ -552,15 +552,15 @@ public sealed class IpcV2IntegrationTests
         Assert.False(Directory.Exists(data));
     }
     [Fact]
-    public async Task NativeRunItemValidGuidGetsExplicitUnsupportedShellItemResponse()
+    public async Task NativeRunItemValidGuidGetsExplicitRejectedNonNamespaceResponse()
     {
         var settings = M2Settings.Create();
-        // General Shell namespace targets remain outside KnownFolder support.
+        // General URIs are not accepted through the Shell namespace launch route.
         settings = settings with { Items = settings.Items.Select(i => i with
-            { TargetType = TargetType.ShellItem, Target = "shell:Desktop", WorkingDirectory = null }).ToArray() };
+            { TargetType = TargetType.ShellItem, Target = "https://example.com", WorkingDirectory = null }).ToArray() };
         SettingsValidation.EnsureValid(settings);
         var groups = new GroupController(settings);
-        var launches = new ItemLaunchService(_ => throw new Xunit.Sdk.XunitException("Unsupported ShellItem reached process start."));
+        var launches = new ItemLaunchService(_ => throw new Xunit.Sdk.XunitException("Non-namespace ShellItem reached process start."));
         var calls = 0;
         await using var server = new IpcV2Server(new((request, _) =>
         {
@@ -577,7 +577,7 @@ public sealed class IpcV2IntegrationTests
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
         Assert.Equal(5, process.ExitCode);
         Assert.Equal(1, calls);
-        Assert.Contains("UnsupportedCommand", ReadLog(Path.Combine(data, "logs", $"native-{process.Id}.log")));
+        Assert.Contains("LaunchRejected", ReadLog(Path.Combine(data, "logs", $"native-{process.Id}.log")));
     }
     [Fact]
     public async Task HelloOnlyConnectionIsValidAndDoesNotDispatch()

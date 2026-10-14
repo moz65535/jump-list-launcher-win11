@@ -30,7 +30,7 @@ internal sealed class RunItemDispatch(Dispatcher ui, GroupController groups, Ite
             {
                 cancellation.ThrowIfCancellationRequested();
                 var settings = groups.Settings;
-                if (!settings.Items.Any(i => i.Id == request.ItemId && i.TargetType == TargetType.KnownFolder))
+                if (!settings.Items.Any(i => i.Id == request.ItemId && i.TargetType is TargetType.KnownFolder or TargetType.ShellItem))
                     return Task.FromResult(launches.Launch(settings, request, cancellation));
                 // Copy collection ownership on the UI thread. Immutable records inside
                 // the snapshot have no WPF state; the worker never reads GroupController.

@@ -190,14 +190,14 @@ public class IpcV2ProtocolTests
         Assert.Equal(1, calls);
     }
     [Fact]
-    public void RunItemSeparatesMissingDisabledAndUnsupportedTargets()
+    public void RunItemSeparatesMissingDisabledAndRejectedTargets()
     {
         var settings = M2Settings.Create();
         var groups = new GroupController(settings with { Items = settings.Items.Select((i, n) => i with { Enabled = n != 0, TargetType = TargetType.ShellItem }).ToArray() });
-        var launches = new ItemLaunchService(_ => throw new InvalidOperationException("Unsupported targets must not start."));
+        var launches = new ItemLaunchService(_ => throw new InvalidOperationException("Invalid targets must not start."));
         Assert.Equal("ItemNotFound", IpcV2Dispatcher.RunItem(groups, new(Guid.NewGuid(), "RunItem", Guid.NewGuid()), launches).Error!.Code);
         Assert.Equal("ItemDisabled", IpcV2Dispatcher.RunItem(groups, new(Guid.NewGuid(), "RunItem", settings.Items[0].Id), launches).Error!.Code);
-        Assert.Equal("UnsupportedCommand", IpcV2Dispatcher.RunItem(groups, new(Guid.NewGuid(), "RunItem", settings.Items[1].Id), launches).Error!.Code);
+        Assert.Equal("LaunchRejected", IpcV2Dispatcher.RunItem(groups, new(Guid.NewGuid(), "RunItem", settings.Items[1].Id), launches).Error!.Code);
     }
     [Fact]
     public void NamesAndIdentityIncludeActualSidAndSession()
