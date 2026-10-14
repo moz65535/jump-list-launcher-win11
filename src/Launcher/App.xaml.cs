@@ -11,6 +11,7 @@ public partial class App : Application
     private IpcV2Server? v2Server;
     private SingleInstance? instance;
     private IpcLog? log;
+    private RunItemDispatch? runItems;
     private bool stopping;
     private bool stopped;
     private int exitCode;
@@ -34,6 +35,7 @@ public partial class App : Application
                     string.Join("; ", loaded.Errors.Select(error => $"{error.Path}: {error.Message}")));
             var groups = new GroupController(loaded.Settings!);
             var itemLaunches = new ItemLaunchService(log: log.Write);
+            runItems = new RunItemDispatch(Dispatcher, groups, itemLaunches);
             var shell = new ShellJumpList(this, log.Write);
             var jumpLists = new JumpListService(groups,
                 new M2JumpTasksAdapter(new SampleJumpTasks(System.IO.Path.Combine(AppContext.BaseDirectory, "JumpCommand.exe"))),
@@ -55,10 +57,11 @@ public partial class App : Application
             server = new CommandPipeServer(ChangeGroup, log.Write);
             var dispatcher = new IpcV2Dispatcher(async (request, cancellation) =>
             {
+                if (request.Command == "RunItem")
+                    return await runItems.DispatchAsync(request, cancellation).ConfigureAwait(false);
                 return await Dispatcher.InvokeAsync(async () =>
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    if (request.Command == "RunItem") return IpcV2Dispatcher.RunItem(groups, request, itemLaunches, cancellation);
                     if (request.Command is not ("NextGroup" or "PreviousGroup"))
                         return IpcReply.Reject(request.RequestId, "UnsupportedCommand", "Command is not implemented.");
                     await ChangeGroup(request.Command == "NextGroup" ? GroupCommand.Next : GroupCommand.Previous, cancellation);
@@ -118,8 +121,17 @@ public partial class App : Application
         stopping = true;
         try
         {
-            await Task.WhenAll(server?.DisposeAsync().AsTask() ?? Task.CompletedTask,
-                v2Server?.DisposeAsync().AsTask() ?? Task.CompletedTask);
+            try
+            {
+                await Task.WhenAll(server?.DisposeAsync().AsTask() ?? Task.CompletedTask,
+                    v2Server?.DisposeAsync().AsTask() ?? Task.CompletedTask);
+            }
+            finally
+            {
+                // A response timeout/server stop can precede native completion.
+                // Keep the process alive until the owned launch workers release resources.
+                if (runItems is not null) await runItems.StopAsync();
+            }
         }
         catch (Exception exception)
         {

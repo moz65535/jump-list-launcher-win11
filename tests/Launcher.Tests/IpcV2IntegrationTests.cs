@@ -552,15 +552,15 @@ public sealed class IpcV2IntegrationTests
         Assert.False(Directory.Exists(data));
     }
     [Fact]
-    public async Task NativeRunItemValidGuidGetsExplicitUnsupportedKnownFolderResponse()
+    public async Task NativeRunItemValidGuidGetsExplicitUnsupportedShellItemResponse()
     {
         var settings = M2Settings.Create();
-        // KnownFolder remains unsupported when ordinary filesystem folders become launchable.
+        // General Shell namespace targets remain outside KnownFolder support.
         settings = settings with { Items = settings.Items.Select(i => i with
-            { TargetType = TargetType.KnownFolder, Target = "Desktop", WorkingDirectory = null }).ToArray() };
+            { TargetType = TargetType.ShellItem, Target = "shell:Desktop", WorkingDirectory = null }).ToArray() };
         SettingsValidation.EnsureValid(settings);
         var groups = new GroupController(settings);
-        var launches = new ItemLaunchService(_ => throw new Xunit.Sdk.XunitException("Unsupported KnownFolder reached process start."));
+        var launches = new ItemLaunchService(_ => throw new Xunit.Sdk.XunitException("Unsupported ShellItem reached process start."));
         var calls = 0;
         await using var server = new IpcV2Server(new((request, _) =>
         {

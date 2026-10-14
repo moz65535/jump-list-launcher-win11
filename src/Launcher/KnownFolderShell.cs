@@ -1,0 +1,138 @@
+using System.ComponentModel;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+
+namespace Launcher;
+
+internal sealed class KnownFolderResolutionException(string code, int hresult, string message) : Exception(message)
+{
+    internal string Code { get; } = code;
+    public override string ToString() => $"{base.ToString()} HRESULT=0x{hresult:X8}";
+}
+
+internal static class KnownFolderShell
+{
+    internal const uint FolderAttribute = 0x20000000; // SFGAO_FOLDER
+    private const uint LinkAttribute = 0x00010000; // Do not follow a Shell link to another object.
+
+    // A short-lived STA keeps COM objects and PIDL ownership on the same thread, even
+    // when IPC dispatch runs on a thread-pool MTA. NOASYNC completes the Shell request
+    // before that thread exits; it does not wait for a window to become visible.
+    internal static void Open(Guid id, CancellationToken cancellation,
+        Action<ExecuteInfo>? execute = null)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        ExceptionDispatchInfo? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { OpenOnSta(id, cancellation, execute ?? Execute); }
+            catch (Exception error) { failure = ExceptionDispatchInfo.Capture(error); }
+        }) { IsBackground = true, Name = "KnownFolder Shell" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        // Do not abandon a live side effect on cancellation: the IPC request ID stays
+        // reserved until this worker completes and releases all native resources.
+        thread.Join();
+        failure?.Throw();
+    }
+
+    private static void OpenOnSta(Guid id, CancellationToken cancellation, Action<ExecuteInfo> execute)
+    {
+        var hr = CoInitializeEx(IntPtr.Zero, 0x2 | 0x4); // STA | DISABLE_OLE1DDE
+        Marshal.ThrowExceptionForHR(hr);
+        IntPtr pidl = IntPtr.Zero;
+        try
+        {
+            cancellation.ThrowIfCancellationRequested();
+            hr = SHGetKnownFolderIDList(in id, 0, IntPtr.Zero, out pidl);
+            CheckResolution(hr);
+            if (pidl == IntPtr.Zero)
+                throw new KnownFolderResolutionException("TargetNotFound", hr, "No PIDL returned.");
+            ValidateFolder(pidl);
+            cancellation.ThrowIfCancellationRequested();
+            execute(new ExecuteInfo
+            {
+                Size = Marshal.SizeOf<ExecuteInfo>(), Mask = 0x4 | 0x100 | 0x400,
+                Verb = "open", IdList = pidl, Show = 1 // IDLIST | NOASYNC | FLAG_NO_UI; SW_SHOWNORMAL
+            });
+        }
+        finally
+        {
+            if (pidl != IntPtr.Zero) Marshal.FreeCoTaskMem(pidl);
+            CoUninitialize();
+        }
+    }
+
+    internal static void ValidateFolder(IntPtr pidl)
+    {
+        IShellItem? item = null;
+        try
+        {
+            var iid = typeof(IShellItem).GUID;
+            CheckResolution(SHCreateItemFromIDList(pidl, in iid, out item));
+            CheckResolution(item.GetAttributes(FolderAttribute | LinkAttribute, out var attributes));
+            EnsureFolder(attributes);
+        }
+        finally { if (item is not null) Marshal.FinalReleaseComObject(item); }
+    }
+
+    internal static void EnsureFolder(uint attributes)
+    {
+        if ((attributes & FolderAttribute) == 0 || (attributes & LinkAttribute) != 0)
+            throw new KnownFolderResolutionException("LaunchRejected", 0, "The resolved object is not a direct folder.");
+    }
+
+    private static void CheckResolution(int hr)
+    {
+        if (hr >= 0) return;
+        var code = hr switch
+        {
+            unchecked((int)0x80070057) or unchecked((int)0x80070002) or unchecked((int)0x80070003) => "TargetNotFound",
+            unchecked((int)0x80070005) => "AccessDenied", _ => "LaunchRejected"
+        };
+        throw new KnownFolderResolutionException(code, hr, "Shell resolution or attribute query failed.");
+    }
+
+    internal static void Execute(ExecuteInfo info)
+    {
+        // NOCLOSEPROCESS is deliberately absent: no process handle is requested.
+        if (!ShellExecuteExW(ref info)) throw new Win32Exception(Marshal.GetLastPInvokeError());
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct ExecuteInfo
+    {
+        internal int Size;
+        internal uint Mask;
+        internal IntPtr Window;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? Verb;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? File;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? Parameters;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? Directory;
+        internal int Show;
+        internal IntPtr Instance;
+        internal IntPtr IdList;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? Class;
+        internal IntPtr ClassKey;
+        internal uint HotKey;
+        internal IntPtr IconOrMonitor;
+        internal IntPtr Process;
+    }
+
+    [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItem
+    {
+        [PreserveSig] int BindToHandler(IntPtr context, in Guid handler, in Guid iid, out IntPtr result);
+        [PreserveSig] int GetParent(out IShellItem parent);
+        [PreserveSig] int GetDisplayName(uint kind, out IntPtr name);
+        [PreserveSig] int GetAttributes(uint mask, out uint attributes);
+        [PreserveSig] int Compare(IShellItem other, uint hint, out int order);
+    }
+
+    [DllImport("ole32.dll")] private static extern int CoInitializeEx(IntPtr reserved, uint flags);
+    [DllImport("ole32.dll")] private static extern void CoUninitialize();
+    [DllImport("shell32.dll")] private static extern int SHGetKnownFolderIDList(in Guid id, uint flags, IntPtr token, out IntPtr pidl);
+    [DllImport("shell32.dll")] private static extern int SHCreateItemFromIDList(IntPtr pidl, in Guid iid, [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)] private static extern bool ShellExecuteExW(ref ExecuteInfo info);
+}
