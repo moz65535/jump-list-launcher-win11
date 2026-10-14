@@ -1,8 +1,10 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 
 namespace Launcher.Tests;
 
@@ -28,6 +30,27 @@ public sealed class ItemLaunchServiceTests
     }
     private static IpcRequest Request(Guid? item = null) => new(Guid.NewGuid(), "RunItem", item ?? M2Settings.ItemIds[0]);
     private static ItemLaunchService NeverStart() => new(_ => throw new Xunit.Sdk.XunitException("Rejected item reached process start."));
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle OpenDeleteHandle(string path, uint access, uint share,
+        IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [Fact]
+    public async Task ResultReadsPublishedJsonWhileRenameDeleteHandleIsStillOpen()
+    {
+        Settings();
+        var output = Path.Combine(directory, "launch-rename-fixture.json");
+        var temporary = output + ".tmp";
+        File.WriteAllText(temporary, "{\"published\":true}");
+        // Model the interval after rename changes the name but before its DELETE handle closes.
+        // DELETE access, READ|WRITE|DELETE sharing, OPEN_EXISTING: no content writer remains.
+        using var renameHandle = OpenDeleteHandle(temporary, 0x00010000, 0x7, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        Assert.False(renameHandle.IsInvalid, $"CreateFile failed: {Marshal.GetLastWin32Error()}");
+        File.Move(temporary, output);
+        Assert.Equal(output, Assert.Single(Directory.GetFiles(directory, "launch-*.json")));
+        using var result = await Result();
+        Assert.True(result.RootElement.GetProperty("published").GetBoolean());
+    }
+
     private async Task<JsonDocument> Result()
     {
         var timer = Stopwatch.StartNew();
@@ -37,7 +60,12 @@ public sealed class ItemLaunchServiceTests
             if (timer.Elapsed > TimeSpan.FromSeconds(8)) throw new TimeoutException("Launch probe did not publish a result.");
             await Task.Delay(20);
         }
-        return JsonDocument.Parse(await File.ReadAllTextAsync(Assert.Single(files)));
+        // A published name can be visible before MoveFileEx closes its DELETE handle.
+        // Share deletion/rename, but continue denying concurrent content writers.
+        using var stream = new FileStream(Assert.Single(files), FileMode.Open, FileAccess.Read,
+            FileShare.Read | FileShare.Delete, 4096, FileOptions.Asynchronous);
+        using var reader = new StreamReader(stream);
+        return JsonDocument.Parse(await reader.ReadToEndAsync());
     }
     [Theory]
     [InlineData(LaunchWindowState.Normal, 0)]
@@ -71,7 +99,7 @@ public sealed class ItemLaunchServiceTests
         Assert.Equal(Path.GetDirectoryName(item.Target), result.RootElement.GetProperty("directory").GetString());
     }
     [Theory]
-    [InlineData(TargetType.Folder)] [InlineData(TargetType.KnownFolder)] [InlineData(TargetType.ShellItem)]
+    [InlineData((TargetType)99)] [InlineData(TargetType.KnownFolder)] [InlineData(TargetType.ShellItem)]
     public void OtherTargetKindsNeverStart(TargetType type)
     {
         var settings = Settings();

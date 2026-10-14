@@ -552,17 +552,15 @@ public sealed class IpcV2IntegrationTests
         Assert.False(Directory.Exists(data));
     }
     [Fact]
-    public async Task NativeRunItemValidGuidGetsExplicitUnsupportedFolderResponse()
+    public async Task NativeRunItemValidGuidGetsExplicitUnsupportedKnownFolderResponse()
     {
         var settings = M2Settings.Create();
-        // Folder is a valid model target but remains unsupported after Shortcut support in C2a.
-        var folder = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        Assert.True(Directory.Exists(folder));
+        // KnownFolder remains unsupported when ordinary filesystem folders become launchable.
         settings = settings with { Items = settings.Items.Select(i => i with
-            { TargetType = TargetType.Folder, Target = folder, WorkingDirectory = null }).ToArray() };
+            { TargetType = TargetType.KnownFolder, Target = "Desktop", WorkingDirectory = null }).ToArray() };
         SettingsValidation.EnsureValid(settings);
         var groups = new GroupController(settings);
-        var launches = new ItemLaunchService(_ => throw new Xunit.Sdk.XunitException("Unsupported folder reached process start."));
+        var launches = new ItemLaunchService(_ => throw new Xunit.Sdk.XunitException("Unsupported KnownFolder reached process start."));
         var calls = 0;
         await using var server = new IpcV2Server(new((request, _) =>
         {

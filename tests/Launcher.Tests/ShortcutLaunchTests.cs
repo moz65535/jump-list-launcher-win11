@@ -72,7 +72,11 @@ public sealed class ShortcutLaunchTests
             if (timer.Elapsed > TimeSpan.FromSeconds(8)) throw new TimeoutException("LaunchProbe did not publish a result.");
             await Task.Delay(20);
         }
-        return JsonDocument.Parse(await File.ReadAllTextAsync(Assert.Single(files)));
+        // Use the same sharing contract as the EXE probe reader during atomic rename.
+        using var stream = new FileStream(Assert.Single(files), FileMode.Open, FileAccess.Read,
+            FileShare.Read | FileShare.Delete, 4096, FileOptions.Asynchronous);
+        using var reader = new StreamReader(stream);
+        return JsonDocument.Parse(await reader.ReadToEndAsync());
     }
 
     [Theory]

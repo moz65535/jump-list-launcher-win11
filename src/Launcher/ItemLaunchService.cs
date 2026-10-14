@@ -8,9 +8,13 @@ namespace Launcher;
 public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = null, Action<string>? log = null)
 {
     private readonly Func<string, ShellLinkTarget> readShortcut = ShellLinkReader.Read;
+    private readonly Func<string, bool> directoryExists = Directory.Exists;
     internal ItemLaunchService(Func<string, ShellLinkTarget> readShortcut,
         Func<ProcessStartInfo, Process?>? start, Action<string>? log = null) : this(start, log)
         => this.readShortcut = readShortcut;
+    internal ItemLaunchService(Func<string, bool> directoryExists,
+        Func<ProcessStartInfo, Process?>? start, Action<string>? log = null) : this(start, log)
+        => this.directoryExists = directoryExists;
 
     public IpcReply Launch(LauncherSettings settings, IpcRequest request, CancellationToken cancellation = default)
     {
@@ -23,12 +27,12 @@ public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = 
         if (!item.Enabled) return Reject("ItemDisabled", "The requested item is disabled.");
         if (!settings.Groups.Any(g => g.Id == item.GroupId && g.Enabled))
             return Reject("LaunchRejected", "The item's group is disabled.");
-        if (item.TargetType is not (TargetType.Executable or TargetType.Shortcut or TargetType.Uri or TargetType.InternetShortcut))
+        if (item.TargetType is not (TargetType.Executable or TargetType.Shortcut or TargetType.Uri or TargetType.InternetShortcut or TargetType.Folder))
             return Reject("UnsupportedCommand", "This target type is not supported.");
         if (item.RunAsAdministrator) return Reject("LaunchRejected", "Administrator launch is not supported.");
         if (item.ShortcutMode != ShortcutMode.Reference)
             return Reject("LaunchRejected", "Shortcut import is not supported.");
-        if (item.TargetType is TargetType.Uri or TargetType.InternetShortcut)
+        if (item.TargetType is TargetType.Uri or TargetType.InternetShortcut or TargetType.Folder)
             return LaunchShellItem(item, request, cancellation);
         if (item.TargetType == TargetType.Shortcut)
         {
@@ -116,6 +120,13 @@ public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = 
         {
             if (!IsUriSyntaxValid(item.Target))
                 return Reject("LaunchRejected", "A syntactically valid absolute URI is required.");
+        }
+        else if (item.TargetType == TargetType.Folder)
+        {
+            if (string.IsNullOrWhiteSpace(item.Target) || item.Target.Any(char.IsControl) ||
+                !Path.IsPathFullyQualified(item.Target))
+                return Reject("LaunchRejected", "An absolute folder path is required.");
+            if (!directoryExists(item.Target)) return Reject("TargetNotFound", "The folder does not exist or is inaccessible.");
         }
         else
         {
