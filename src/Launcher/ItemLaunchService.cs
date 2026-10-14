@@ -35,8 +35,8 @@ public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = 
             return Reject("LaunchRejected", "The item's group is disabled.");
         if (item.TargetType is not (TargetType.Executable or TargetType.Shortcut or TargetType.Uri or TargetType.InternetShortcut or TargetType.Folder or TargetType.KnownFolder or TargetType.ShellItem))
             return Reject("UnsupportedCommand", "This target type is not supported.");
-        if (item.RunAsAdministrator && item.TargetType != TargetType.Executable)
-            return Reject("LaunchRejected", "Administrator launch is supported only for executable items.");
+        if (item.RunAsAdministrator && item.TargetType is not (TargetType.Executable or TargetType.Shortcut))
+            return Reject("LaunchRejected", "Administrator launch requires an executable or a reference shortcut to an executable.");
         if (item.ShortcutMode != ShortcutMode.Reference)
             return Reject("LaunchRejected", "Shortcut import is not supported.");
         if (item.TargetType is TargetType.KnownFolder or TargetType.ShellItem)
@@ -59,7 +59,7 @@ public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = 
                 cancellation.ThrowIfCancellationRequested();
                 var link = readShortcut(item.Target);
                 if ((link.Flags & ShellLinkReader.RunAsUser) != 0)
-                    return Reject("LaunchRejected", "Administrator shortcut launch is not supported.");
+                    return Reject("LaunchRejected", "An embedded shortcut administrator flag is not supported.");
                 if ((link.Flags & ShellLinkReader.SpecialLaunchFlags) != 0)
                     return Reject("LaunchRejected", "Special shortcut activation is not supported.");
                 item = item with { Target = link.Target, Arguments = link.Arguments,

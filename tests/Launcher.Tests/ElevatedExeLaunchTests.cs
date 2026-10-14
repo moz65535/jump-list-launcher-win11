@@ -161,10 +161,12 @@ public sealed class ElevatedExeLaunchTests
     [Theory]
     [InlineData(TargetType.Shortcut)] [InlineData(TargetType.Uri)] [InlineData(TargetType.InternetShortcut)]
     [InlineData(TargetType.Folder)] [InlineData(TargetType.KnownFolder)] [InlineData(TargetType.ShellItem)]
-    public void NonExeAdministratorRequestsRemainRejected(TargetType type)
+    public void NonExeAndImportedShortcutAdministratorRequestsRemainRejected(TargetType type)
     {
         var settings = Settings();
-        var reply = NeverStart().Launch(settings with { Items = [settings.Items[0] with { TargetType = type }] }, Request());
+        var item = settings.Items[0] with { TargetType = type,
+            ShortcutMode = type == TargetType.Shortcut ? ShortcutMode.Import : ShortcutMode.Reference };
+        var reply = NeverStart().Launch(settings with { Items = [item] }, Request());
         Assert.Equal("rejected", reply.Status);
         Assert.Equal("LaunchRejected", reply.Error!.Code);
     }

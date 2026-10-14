@@ -12,7 +12,7 @@ namespace Launcher.Tests;
 public sealed class ShortcutLaunchTests
 {
     private readonly string directory = Path.Combine(IpcIntegrationTests.Root, "artifacts", "test-data", "launch-c2a-" + Guid.NewGuid().ToString("N"), "spaces 日本語");
-    private LauncherSettings Settings(int show = 1, uint flags = 0)
+    internal LauncherSettings Settings(int show = 1, uint flags = 0)
     {
         Directory.CreateDirectory(directory);
         var exeDirectory = Path.Combine(directory, "probe 日本語");
@@ -26,7 +26,7 @@ public sealed class ShortcutLaunchTests
         return basis with { Items = [basis.Items[0] with { TargetType = TargetType.Shortcut, Target = shortcut, WorkingDirectory = null }] };
     }
 
-    private static void CreateLink(string path, string target, string arguments = "", string? workingDirectory = null, int show = 1, uint flags = 0)
+    internal static void CreateLink(string path, string target, string arguments = "", string? workingDirectory = null, int show = 1, uint flags = 0)
     {
         object link = new ShellLinkInterop.ShellLink();
         try
@@ -98,7 +98,7 @@ public sealed class ShortcutLaunchTests
 
     [Theory]
     [InlineData("arguments")] [InlineData("directory")] [InlineData("minimized")]
-    [InlineData("maximized")] [InlineData("source")] [InlineData("import")] [InlineData("admin")]
+    [InlineData("maximized")] [InlineData("source")] [InlineData("import")] [InlineData("unknownMode")]
     public void ConflictingItemSettingsAreRejectedBeforeReadingLink(string kind)
     {
         var settings = Settings();
@@ -111,7 +111,7 @@ public sealed class ShortcutLaunchTests
             "maximized" => item with { WindowState = LaunchWindowState.Maximized },
             "source" => item with { SourceShortcutPath = Path.Combine(directory, "other.lnk") },
             "import" => item with { ShortcutMode = ShortcutMode.Import },
-            _ => item with { RunAsAdministrator = true }
+            _ => item with { ShortcutMode = (ShortcutMode)99 }
         };
         var service = new ItemLaunchService(readShortcut: _ => throw new Xunit.Sdk.XunitException("Conflicting item reached COM."), start: null);
         Assert.Equal("LaunchRejected", service.Launch(settings with { Items = [item] }, Request()).Error!.Code);
@@ -179,12 +179,14 @@ public sealed class ShortcutLaunchTests
         Assert.Equal("LaunchRejected", NeverStart().Launch(settings, Request()).Error!.Code);
     }
 
-    [Fact]
-    public void RealAdministratorFlagIsDetectedAndRejected()
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void RealAdministratorFlagIsDetectedAndRejected(bool administrator)
     {
         var settings = Settings(flags: ShellLinkReader.RunAsUser);
         Assert.NotEqual(0u, ShellLinkReader.Read(settings.Items[0].Target).Flags & ShellLinkReader.RunAsUser);
-        Assert.Equal("LaunchRejected", NeverStart().Launch(settings, Request()).Error!.Code);
+        var item = settings.Items[0] with { RunAsAdministrator = administrator };
+        Assert.Equal("LaunchRejected", NeverStart().Launch(settings with { Items = [item] }, Request()).Error!.Code);
     }
 
     [Theory]

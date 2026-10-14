@@ -32,7 +32,8 @@ internal sealed class RunItemDispatch(Dispatcher ui, GroupController groups, Ite
                 var settings = groups.Settings;
                 if (!settings.Items.Any(i => i.Id == request.ItemId &&
                     (i.TargetType is TargetType.KnownFolder or TargetType.ShellItem ||
-                     i.TargetType == TargetType.Executable && i.RunAsAdministrator)))
+                     i.RunAsAdministrator && (i.TargetType == TargetType.Executable ||
+                         i.TargetType == TargetType.Shortcut && i.ShortcutMode == ShortcutMode.Reference))))
                     return Task.FromResult(launches.Launch(settings, request, cancellation));
                 // Copy collection ownership on the UI thread. Immutable records inside
                 // the snapshot have no WPF state; the worker never reads GroupController.
