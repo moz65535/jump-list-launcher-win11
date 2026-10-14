@@ -137,7 +137,7 @@ public sealed class ItemLaunchServiceTests
         Assert.Equal("InvalidItemId", Assert.Throws<IpcV2Exception>(() => IpcV2Protocol.Request(document.RootElement)).Code);
     }
     [Theory]
-    [InlineData("admin")] [InlineData("import")] [InlineData("sourceShortcut")]
+    [InlineData("argumentNull")] [InlineData("import")] [InlineData("sourceShortcut")]
     [InlineData("window")] [InlineData("relativeDirectory")] [InlineData("missingDirectory")]
     [InlineData("argumentNul")] [InlineData("oversize")] [InlineData("disabledGroup")]
     public void UnsupportedOrInvalidLaunchConditionsNeverStart(string kind)
@@ -146,7 +146,7 @@ public sealed class ItemLaunchServiceTests
         var item = settings.Items[0];
         item = kind switch
         {
-            "admin" => item with { RunAsAdministrator = true },
+            "argumentNull" => item with { Arguments = null! },
             "import" => item with { ShortcutMode = ShortcutMode.Import },
             "sourceShortcut" => item with { SourceShortcutPath = "source.lnk" },
             "window" => item with { WindowState = (LaunchWindowState)99 },
@@ -191,6 +191,7 @@ public sealed class ItemLaunchServiceTests
     [InlineData(3, "TargetNotFound", "failed")]
     [InlineData(740, "LaunchRejected", "rejected")]
     [InlineData(193, "LaunchFailed", "failed")]
+    [InlineData(1223, "LaunchFailed", "failed")]
     public void OsErrorsNeverReturnAccepted(int error, string code, string status)
     {
         var reply = new ItemLaunchService(_ => throw new Win32Exception(error)).Launch(Settings(), Request());

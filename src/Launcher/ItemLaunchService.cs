@@ -35,7 +35,8 @@ public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = 
             return Reject("LaunchRejected", "The item's group is disabled.");
         if (item.TargetType is not (TargetType.Executable or TargetType.Shortcut or TargetType.Uri or TargetType.InternetShortcut or TargetType.Folder or TargetType.KnownFolder or TargetType.ShellItem))
             return Reject("UnsupportedCommand", "This target type is not supported.");
-        if (item.RunAsAdministrator) return Reject("LaunchRejected", "Administrator launch is not supported.");
+        if (item.RunAsAdministrator && item.TargetType != TargetType.Executable)
+            return Reject("LaunchRejected", "Administrator launch is supported only for executable items.");
         if (item.ShortcutMode != ShortcutMode.Reference)
             return Reject("LaunchRejected", "Shortcut import is not supported.");
         if (item.TargetType is TargetType.KnownFolder or TargetType.ShellItem)
@@ -94,20 +95,30 @@ public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = 
                 _ => ProcessWindowStyle.Normal
             }
         };
+        if (item.RunAsAdministrator)
+        {
+            info.UseShellExecute = true;
+            info.Verb = "runas";
+        }
         try
         {
             cancellation.ThrowIfCancellationRequested();
-            // Only configured EXE/arguments reach CreateProcess; no shell interpreter or runas verb.
+            // Normal EXEs use CreateProcess; explicit elevation delegates to Windows.
+            // Never construct an interpreter command or fall back after a Shell failure.
             using var process = (start ?? Process.Start)(info);
-            if (process is null) return Reject("LaunchFailed", "The OS did not return a process.") with { Status = "failed" };
+            if (process is null && !item.RunAsAdministrator)
+                return Reject("LaunchFailed", "The OS did not return a process.") with { Status = "failed" };
+            // Shell acceptance can succeed without returning a process handle.
             // OS acceptance is independent of later initialization, lifetime or exit code.
             return IpcReply.Accepted(request.RequestId);
         }
         catch (Win32Exception error)
         {
             log?.Invoke($"RunItem request={request.RequestId} item={item.Id} win32={error.NativeErrorCode}");
-            if (error.NativeErrorCode == 740) return Reject("LaunchRejected", "The executable requires elevation, which is not supported.");
-            var code = error.NativeErrorCode is 2 or 3 ? "TargetNotFound" : error.NativeErrorCode == 5 ? "AccessDenied" : "LaunchFailed";
+            if (error.NativeErrorCode == 740 && !item.RunAsAdministrator)
+                return Reject("LaunchRejected", "The executable requires explicit administrator launch.");
+            var code = error.NativeErrorCode is 2 or 3 ? "TargetNotFound" : error.NativeErrorCode == 5 ? "AccessDenied"
+                : item.RunAsAdministrator && error.NativeErrorCode == 1223 ? "UacCancelled" : "LaunchFailed";
             return Reject(code, "The OS rejected the process start.") with { Status = "failed" };
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
