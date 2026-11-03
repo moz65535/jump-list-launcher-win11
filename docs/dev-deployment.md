@@ -1,7 +1,76 @@
 # Dev のワンコマンド配備
 
+## 普段の更新（Windows PowerShell 5.1 / PowerShell 7）
+
+どちらでも同じ `.ps1` と引数を使用する。PowerShellの自動インストールは行わない。
+
+### 候補作成：1コマンド
+
+リポジトリで実行する。候補作成はCodexからも可能。ソースは指定commitだけをgit archiveで抽出し、
+運用publishとは別の短い専用パスで正式Publish-Channel.ps1（native build・identity確認を含む）と
+DevTransportSettingsTests / DirectChannelCompatibilityTestsの限定Unit/Mockテストを実行する。
+
+```powershell
+$candidate = & .\scripts\Prepare-DevCandidate.ps1 -Revision HEAD
+```
+
+戻り値は検証済み候補の絶対パス。revision、件数、EXE/DLL SHA256、Build/Tests/候補検証結果を表示する。
+既定出力先はDocuments/Codex/JLLCの固有prepディレクトリ。変更する場合は短い絶対パスを指定する。
+
+```powershell
+$candidate = & .\scripts\Prepare-DevCandidate.ps1 -Revision 53b127304e2ffe23ba3cf8f7a11404175d463ea2 -OutputRoot C:\JLLC
+```
+
+ビルド入力へdirty/untrackedや既存publishを混ぜない。スクリプト自身や配備モジュールの改良が未commitでも、
+製品ソースはRevisionの内容を使用する。SourceRevision、ログ・TRXのSHA256、実際の限定検証結果から
+既存Candidate/1・DevWindowMessages/1のmetadataを生成し、既存候補validatorで全件検証する。
+ビルド/テスト失敗時は有効Manifestを作らない。ログとpreparation-report.jsonを残す。
+候補にあるPASSはこの限定範囲であり、実UI/Shell/IPCの実機PASSではない。
+
+### 配備：Devを通常終了して1コマンド
+
+通常WindowsでWin+Rから独立して開いたPowerShellを使う。Codexから実運用DryRun/配備は実行しない。
+Codexで作った候補なら表示されたCandidatePathをこの端末で一度だけ `$candidate` に設定する。
+未保存の編集を処理してDevを通常終了し、test scope/data overrideがないことを確認する。
+
+```powershell
+& .\scripts\Update-Dev.ps1 -CandidatePath $candidate -Deploy
+$LASTEXITCODE
+```
+
+`-Deploy`明示時だけ、既存Invoke-DevDeploymentのDryRunがDRY_RUN_PASS・終了コード0なら、
+そこで検証した同じ候補を固定して本配備へ進む。2回のレポート先をまとめて返す。
+既存coreは本配備でも安全条件を再検証する。ファイル操作、backup、journal、復旧方式を追加していない。
+失敗時は止まり、アプリは起動しない。成功時はRESULT: PASSまたはPASS_ALREADY_DEPLOYED・終了コード0を確認する。
+詳細は表示されたdeployment-report.json、final-verification.jsonで確認する。
+
+事前確認だけなら次を使う（フラグ省略時もDryRunのみ）。
+
+```powershell
+& .\scripts\Update-Dev.ps1 -CandidatePath $candidate -DryRun
+```
+
+候補パス省略時は従来どおりrepoのartifacts/deployment/Dev/candidatesを探索する。
+厳密に1候補だけの場合に限り進む。Prepareの既定出力先はこの探索先と異なるため、戻り値を明示する。
+更新日時による自動選択はしない。DryRunとDeployの同時指定は拒否する。
+
+BLOCKED/FAILならReportのReasonを確認し、そのまま配備を続けない。親プロセス消失などでExplorer祖先を
+確認できない場合は、Win+Rから新しいPowerShellを開く。安全チェックを省略して再実行しない。
+Rollbackが必要なら配備履歴を確認し、ユーザーの明示承認後に既存コマンドを使う。
+
+```powershell
+& .\scripts\Deploy-Dev.ps1 -Rollback
+```
+
+Stableのpublish・設定・Shell登録は操作しない。強制終了、Shell再登録、Devの自動起動も行わない。
+通常の配備は従来のDryRunと本配備の2コマンドからUpdate -Deployの1コマンドへ減る。
+候補作成時の手動Manifest/件数/ハッシュ転記は不要になる。
+
+## 従来の配備インターフェースと安全仕様
+
+
 ビルド・テスト済み候補の検証から、完全backup、stage、publish切替、全件照合、失敗時の復旧までを
-Windows PowerShell 5.1で実行する。途中の入力・承認・コマンド貼り付け往復はない。
+Windows PowerShell 5.1またはPowerShell 7（Windows）で実行する。途中の入力・承認・コマンド貼り付け往復はない。
 Devの起動、正規Apply、Next/Previous/RunItem、製品ビルド・テスト、Stable配備は実行しない。
 
 ## 通常利用

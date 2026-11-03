@@ -1,7 +1,7 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 # Only private JLLT fixtures and owned dummy processes. Never invokes Deploy-Dev.ps1.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$ReferencePublish,[Parameter(Mandatory=$true)][string]$ResultsPath,[switch]$WindowMessages,[switch]$CandidateChecksOnly)
+param([Parameter(Mandatory=$true)][string]$ReferencePublish,[Parameter(Mandatory=$true)][string]$ResultsPath,[switch]$WindowMessages,[switch]$CandidateChecksOnly,[switch]$UsabilityOnly,[string]$PrepareOutputRoot)
 Set-StrictMode -Version 2.0
 $ErrorActionPreference='Stop'
 $ConfirmPreference='Low' # Every production write must remain non-interactive under this preference too.
@@ -54,7 +54,8 @@ function Case([string]$Name,[scriptblock]$Body){$clock=[Diagnostics.Stopwatch]::
 
 # Dummy process has finite lifetime, accepts stdin for normal exit, and owns only fixture resources.
 $dummy=Join-Path $root 'fixture-process.exe'
-Add-Type -OutputAssembly $dummy -OutputType ConsoleApplication -TypeDefinition @'
+$dummySource=Join-Path $root 'fixture-process.cs'
+[IO.File]::WriteAllText($dummySource,@'
 using System; using System.IO; using System.Threading; using System.Threading.Tasks;
 class FixtureProcess {
  static int Main(string[] a) {
@@ -66,7 +67,11 @@ class FixtureProcess {
   } finally {if(resource!=null)resource.Dispose();}
  }
 }
-'@
+'@)
+# Framework csc emits the same bounded dummy EXE on PS5.1 and PS7.
+$csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $csc @('/nologo','/target:exe',('/out:'+$dummy),$dummySource)
+if($LASTEXITCODE -ne 0){throw 'Fixture compilation failed'}
 function Start-Dummy([string]$Mode,[string]$Value){
     $ready=Join-Path $root ([guid]::NewGuid().ToString('N')+'.ready')
     $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$dummy;$start.Arguments=$Mode+' "'+$Value+'" "'+$ready+'"';$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true
@@ -76,7 +81,7 @@ function Start-Dummy([string]$Mode,[string]$Value){
 }
 function Stop-Dummy($Process){if(!$Process.HasExited){$Process.StandardInput.WriteLine();$Process.StandardInput.Flush();if(!$Process.WaitForExit(5000)){throw 'Owned dummy did not exit normally (self timeout 30s); no force termination'}};$Process.Dispose()}
 
-if(!$CandidateChecksOnly){
+if(!$CandidateChecksOnly -and !$UsabilityOnly){
 Case 'DryRun is read-only except reports' {
     $f=Fixture;$r=Invoke-DevDeployment -Context $f.Context -DryRun
     Assert ($r.ExitCode -eq 0 -and $r.Status -eq 'DRY_RUN_PASS') $r.Reason;Old-Intact $f
@@ -87,7 +92,7 @@ Case 'Successful one-command deployment and repeat/no-op' {
     Assert (([IO.File]::ReadAllText((Join-Path $f.Context.Publish 'version.txt'))) -ceq 'v2') 'Candidate not active'
     $report=Get-Content (Join-Path $r.ReportPath 'deployment-report.json') -Raw|ConvertFrom-Json
     Assert (!$report.DevStarted -and $report.InteractionCount -eq 0) 'Startup/interaction occurred'
-    Assert ($report.Environment.PowerShell -like '5.1*' -and $report.Environment.Origin -eq 'ISOLATED') 'Environment evidence missing'
+    Assert ($report.Environment.PowerShell -eq $PSVersionTable.PSVersion.ToString() -and $report.Environment.Origin -eq 'ISOLATED') 'Environment evidence missing'
     Assert (($report.Before.Protected|ConvertTo-Json -Compress -Depth 8) -ceq ($report.After.Protected|ConvertTo-Json -Compress -Depth 8)) 'Protected evidence differs'
     Assert (($report.Before.Stable|ConvertTo-Json -Compress -Depth 15) -ceq ($report.After.Stable|ConvertTo-Json -Compress -Depth 15)) 'Stable evidence differs'
     Assert ($report.PhysicalPaths.ProtectedBefore.Count -eq 5 -and $report.PhysicalPaths.ProtectedAfter.Count -eq 5) 'Physical evidence missing'
@@ -188,7 +193,66 @@ Case 'Rollback history ambiguity stops without choosing newest timestamp' {
     Assert (([IO.File]::ReadAllText((Join-Path $f.Context.Publish 'version.txt'))) -eq 'v2') 'Current publish changed'
 }
 }
-if($WindowMessages){
+
+if(!$CandidateChecksOnly){
+Case 'Update DryRun does not deploy' {
+    $f=Fixture;$r=Invoke-DevUpdate -Context $f.Context -DryRun
+    Assert ($r.Status -eq 'DRY_RUN_PASS' -and $r.ExitCode -eq 0 -and !$r.DeployReportPath) 'Unexpected update result'
+    Old-Intact $f;Assert (!(Test-Path $f.Context.BackupRoot)) 'DryRun created backup'
+}
+Case 'Update Deploy uses DryRun and returns both reports; explicit rollback works' {
+    $f=Fixture;$r=Invoke-DevUpdate -Context $f.Context -CandidatePath $f.Package -Deploy
+    Assert ($r.Status -eq 'PASS' -and $r.ExitCode -eq 0 -and $r.DryRunReportPath -and $r.DeployReportPath -and $r.DryRunReportPath -ne $r.DeployReportPath) 'Missing sequential reports'
+    $dry=Get-Content (Join-Path $r.DryRunReportPath 'deployment-report.json') -Raw|ConvertFrom-Json
+    $real=Get-Content (Join-Path $r.DeployReportPath 'deployment-report.json') -Raw|ConvertFrom-Json
+    Assert ($dry.Candidate.ManifestSHA256 -ceq $real.Candidate.ManifestSHA256 -and !$real.DevStarted) 'Candidate changed or Dev started'
+    $back=Invoke-DevDeployment -Context $f.Context -Rollback
+    Assert ($back.ExitCode -eq 20) $back.Reason;Old-Intact $f
+}
+Case 'Update refuses failed DryRun without deploying' {
+    $f=Fixture;[IO.File]::AppendAllText((Join-Path $f.Payload 'version.txt'),'tamper')
+    $r=Invoke-DevUpdate -Context $f.Context -Deploy
+    Assert ($r.ExitCode -ne 0 -and !$r.DeployReportPath) 'Deployment ran after failed preflight'
+    Assert (!(Test-Path $f.Context.BackupRoot)) 'Backup created';Old-Intact $f
+}
+Case 'Update refuses ambiguous candidates without deploying' {
+    $f=Fixture;$other=Join-Path $f.Context.Candidates 'second';$null=[IO.Directory]::CreateDirectory($other)
+    [IO.File]::WriteAllText((Join-Path $other 'deployment-candidate.json'),'{}')
+    $r=Invoke-DevUpdate -Context $f.Context -Deploy
+    Assert ($r.ExitCode -eq 11 -and !$r.DeployReportPath) 'Ambiguous candidate selected'
+    Assert (!(Test-Path $f.Context.BackupRoot)) 'Backup created';Old-Intact $f
+}
+Case 'Update rejects conflicting operation flags' {
+    $f=Fixture;$blocked=$false
+    try {$null=Invoke-DevUpdate -Context $f.Context -DryRun -Deploy}catch{$blocked=$true}
+    Assert $blocked 'Conflicting operation flags accepted';Old-Intact $f
+}
+if(!$PrepareOutputRoot){$PrepareOutputRoot=Join-Path $root 'preparation'}
+foreach($phase in @('publish','test')){
+ Case ('Candidate preparation stops on '+$phase+' failure') {
+    $before=@(Get-ChildItem -LiteralPath $PrepareOutputRoot -Directory -Filter 'prep-*' -ErrorAction SilentlyContinue|Select-Object -ExpandProperty FullName)
+    $global:JllCandidateFailurePhase=$phase
+    $global:JllCandidateRealDotnet=(Get-Command dotnet -CommandType Application).Source
+    function global:dotnet {
+        if($args[0] -eq $global:JllCandidateFailurePhase){$global:LASTEXITCODE=1;Write-Output 'Injected native exit code 1';return}
+        & $global:JllCandidateRealDotnet @args
+    }
+    $failed=$false
+    try {$null=& (Join-Path $repo 'scripts\Prepare-DevCandidate.ps1') -Revision HEAD -OutputRoot $PrepareOutputRoot}catch{$failed=$true}
+    finally {Remove-Item Function:\dotnet -Confirm:$false}
+    Assert $failed 'Expected preparation failure'
+    $added=@(Get-ChildItem -LiteralPath $PrepareOutputRoot -Directory -Filter 'prep-*'|Where-Object {$_.FullName -notin $before})
+    Assert ($added.Count -eq 1) 'Expected one private run'
+    Assert (!(Test-Path (Join-Path $added[0].FullName 'candidate\deployment-candidate.json'))) 'Failed build/test exposed a valid manifest'
+    $report=Get-Content (Join-Path $added[0].FullName 'preparation-report.json') -Raw|ConvertFrom-Json
+    Assert ($report.Status -eq 'FAIL' -and !$report.CandidatePath) 'Failed preparation reported a valid candidate'
+    $expected=if($phase -eq 'test'){'tests'}else{'publish'}
+    Assert ($report.Steps[-1].Name -eq $expected -and $report.Steps[-1].Status -eq 'FAIL') 'Failure was not observed at the injected step'
+ }
+}
+}
+
+if($WindowMessages -and !$UsabilityOnly){
     foreach($kind in @('unknown-mode','missing-run-helper','legacy-helper-present','proof-mode-mismatch','undeclared-mode')){
         Case ('Window-message candidate rejects '+$kind) {
             $f=Fixture;$path=Join-Path $f.Package 'deployment-candidate.json';$m=Get-Content $path -Raw|ConvertFrom-Json

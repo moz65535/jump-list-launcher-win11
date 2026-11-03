@@ -378,4 +378,34 @@ function Invoke-DevDeployment {
     # Early success breaks the single-pass body; every path shares this result after finally.
     [pscustomobject]@{Status=$s.Status;ExitCode=$s.ExitCode;ReportPath=$s.Report;Reason=$s.Error}
 }
-Export-ModuleMember -Function New-DevDeploymentContext,New-IsolatedDeploymentContext,Invoke-DevDeployment
+function Test-DevCandidate {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][string]$CandidatePath)
+    # Candidate-only validation is also usable by the build agent. It never deploys.
+    $script:ExpectedSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $script:FileObservations=@{};$script:Pins=@{};$script:AclObservations=@{};$script:SafetyFault=$false;$script:S=@{ExitCode=11}
+    try {
+        Initialize-NativeSafety
+        $candidate=Get-Candidate (New-DevDeploymentContext) $CandidatePath
+        [pscustomobject]@{Status='PASS';CandidatePath=$candidate.Root;Files=$candidate.Count;ManifestSHA256=$candidate.ManifestSHA256;Validation=$candidate.Validation}
+    } finally {Close-Safety}
+}
+
+function Invoke-DevUpdate {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)]$Context,[string]$CandidatePath,[switch]$DryRun,[switch]$Deploy,[string]$ReportPath)
+    if($DryRun -and $Deploy){throw 'Choose DryRun or Deploy, not both'}
+    $check=Invoke-DevDeployment -Context $Context -CandidatePath $CandidatePath -DryRun -ReportPath $ReportPath
+    $final=$null
+    if($Deploy -and $check.ExitCode -eq 0 -and $check.Status -ceq 'DRY_RUN_PASS'){
+        # Bind the second invocation to the exact candidate selected by DryRun.
+        # The existing core performs all guards and validation again before switching.
+        $report=Read-Json (Join-Path $check.ReportPath 'deployment-report.json')
+        $selected=$report.Candidate.Path
+        if((Hash (Join-Path $selected 'deployment-candidate.json')) -cne $report.Candidate.ManifestSHA256){throw 'Candidate changed after DryRun; deployment not started'}
+        $final=Invoke-DevDeployment -Context $Context -CandidatePath $selected -ReportPath $ReportPath
+    }
+    $result=if($null -ne $final){$final}else{$check}
+    [pscustomobject]@{Status=$result.Status;ExitCode=$result.ExitCode;ReportPath=$result.ReportPath;Reason=$result.Reason;DryRunReportPath=$check.ReportPath;DeployReportPath=$(if($null -ne $final){$final.ReportPath}else{$null})}
+}
+Export-ModuleMember -Function New-DevDeploymentContext,New-IsolatedDeploymentContext,Invoke-DevDeployment,Test-DevCandidate,Invoke-DevUpdate
