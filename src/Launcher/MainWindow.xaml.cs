@@ -142,6 +142,9 @@ public partial class MainWindow : Window
     {
         DirtyText.Text = HasChanges ? "● 未保存の変更があります" : "保存済み";
         SaveButton.IsEnabled = CancelButton.IsEnabled = HasChanges;
+        var selected = itemDraft?.IsNew != true && ItemList.SelectedValue is Guid id ? id : (Guid?)null;
+        MoveItemUpButton.IsEnabled = editor.CanMoveItem(selected, -1);
+        MoveItemDownButton.IsEnabled = editor.CanMoveItem(selected, 1);
     }
 
     // Valid fields join the shared draft on selection or Save. Invalid fields stay visible.
@@ -201,6 +204,22 @@ public partial class MainWindow : Window
         selectedItemId = null;
         RefreshOverview();
         StatusText.Text = "アイテムを削除しました。保存で確定します。";
+    }
+
+    private void MoveItemUp_Click(object sender, RoutedEventArgs e) => MoveItem(-1);
+    private void MoveItemDown_Click(object sender, RoutedEventArgs e) => MoveItem(1);
+
+    private void MoveItem(int offset)
+    {
+        if (itemDraft?.IsNew == true || ItemList.SelectedValue is not Guid id || !editor.CanMoveItem(id, offset)) return;
+        if (!AcceptItem()) return;
+        if (!editor.MoveItem(id, offset)) return;
+        // Recreate the input buffer with the new Order, keeping the same selected ID.
+        SetItemDraft(null);
+        selectedItemId = id;
+        RefreshOverview();
+        if (ItemList.SelectedItem is not null) ItemList.ScrollIntoView(ItemList.SelectedItem);
+        StatusText.Text = "アイテムの表示順を変更しました。上部の「保存」で確定します。";
     }
 
     private void Add_Click(object sender, RoutedEventArgs e)

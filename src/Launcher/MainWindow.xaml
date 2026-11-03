@@ -36,7 +36,9 @@
     <StackPanel Grid.Row="1" Margin="4,0,0,12">
      <TextBlock x:Name="CountText" Opacity="0.65" Margin="0,0,0,8"/>
      <WrapPanel><Button Content="アイテム追加（_I）" Click="AddItem_Click" Padding="8" Margin="0,0,6,4"/>
-      <Button x:Name="DeleteItemButton" Content="削除（_D）" Click="DeleteItem_Click" Padding="8" Margin="0,0,0,4"/></WrapPanel>
+      <Button x:Name="DeleteItemButton" Content="削除（_D）" Click="DeleteItem_Click" Padding="8" Margin="0,0,6,4"/>
+      <Button x:Name="MoveItemUpButton" Content="上へ移動" Click="MoveItemUp_Click" IsEnabled="False" Padding="8" Margin="0,0,6,4"/>
+      <Button x:Name="MoveItemDownButton" Content="下へ移動" Click="MoveItemDown_Click" IsEnabled="False" Padding="8" Margin="0,0,0,4"/></WrapPanel>
     </StackPanel>
     <Grid Grid.Row="2"><TextBlock Panel.ZIndex="1" IsHitTestVisible="False" x:Name="EmptyItemsText" TextWrapping="Wrap" Margin="16,24" Opacity="0.7"/>
      <ListBox ScrollViewer.HorizontalScrollBarVisibility="Disabled" x:Name="ItemList" SelectedValuePath="Id" SelectionChanged="ItemList_SelectionChanged" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch">

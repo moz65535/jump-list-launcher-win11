@@ -276,6 +276,137 @@ public sealed class ItemEditorTests : IDisposable
         Assert.Equal(2, Tasks().Create(settings with { Groups = settings.Groups.Select(g => g with { Enabled = false }).ToArray() }, item.GroupId).Count);
     }
 
+    private static LauncherSettings ReorderSettings()
+    {
+        var settings = M2Settings.Create(1);
+        return settings with { Items = settings.Items.Where(i => i.GroupId == M2Settings.SecondGroupId).Concat(new[]
+        {
+            Item() with { Name = "A", Order = 9, Arguments = "--keep", WorkingDirectory = @"C:\keep", RunAsAdministrator = true, WindowState = LaunchWindowState.Maximized },
+            Item(TargetType.Shortcut, @"C:\keep.lnk") with { Name = "B", Order = 9, SourceShortcutPath = @"C:\keep.lnk", ShortcutMode = ShortcutMode.Import, Enabled = false },
+            Item(TargetType.Uri, "custom-scheme:keep") with { Name = "C", Order = 500 }
+        }).ToArray() };
+    }
+
+    private static LauncherItem[] Ordered(LauncherSettings settings) => settings.Items
+        .Where(i => i.GroupId == M2Settings.FirstGroupId).OrderBy(i => i.Order).ThenBy(i => i.Id).ToArray();
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void MoveAdjacentItemUsesDisplayOrderPreservesFieldsAndCanBeCancelled(int offset)
+    {
+        var live = new GroupController(ReorderSettings());
+        var original = live.Settings;
+        var editor = new GroupEditor(live);
+        var expected = Ordered(original).Select(i => i.Id).ToArray();
+        var index = offset == 1 ? 0 : expected.Length - 1;
+        var selected = expected[index];
+        (expected[index], expected[index + offset]) = (expected[index + offset], expected[index]);
+        Assert.True(editor.CanMoveItem(selected, offset));
+        Assert.True(editor.MoveItem(selected, offset));
+        Assert.Equal(expected, Ordered(editor.Draft.Settings).Select(i => i.Id));
+        Assert.Equal(new[] { 0, 1, 2 }, Ordered(editor.Draft.Settings).Select(i => i.Order));
+        Assert.Equal(expected, SettingsOverview.Create(editor.Draft, M2Settings.FirstGroupId).Items.Select(i => i.Id));
+        foreach (var item in original.Items)
+        {
+            var changed = editor.Draft.FindItem(item.Id);
+            Assert.Equal(item with { Order = changed.Order }, changed); // Every non-order field, including GUID and icon.
+        }
+        Assert.Equal(original.Items.Where(i => i.GroupId == M2Settings.SecondGroupId),
+            editor.Draft.Settings.Items.Where(i => i.GroupId == M2Settings.SecondGroupId));
+        Assert.Equal(original.ActiveGroupId, editor.Draft.ActiveGroupId);
+        Assert.Equal(original.Groups, editor.Draft.Settings.Groups);
+        Assert.Equal(original.AppSettings, editor.Draft.Settings.AppSettings);
+        Assert.Same(original, live.Settings);
+        Assert.True(editor.HasChanges);
+        Assert.False(File.Exists(Store.FilePath));
+        editor.Cancel();
+        Assert.False(editor.HasChanges);
+        Assert.Equal(Json(original), Json(editor.Draft.Settings));
+    }
+
+    [Fact]
+    public void MoveBoundariesEmptySingleAndMissingSelectionAreNoOps()
+    {
+        foreach (var count in new[] { 0, 1, 3 })
+        {
+            var settings = ReorderSettings();
+            settings = settings with { Items = settings.Items.Where(i => i.GroupId != M2Settings.FirstGroupId)
+                .Concat(Ordered(settings).Take(count)).ToArray() };
+            var editor = new GroupEditor(new(settings));
+            var before = editor.Draft.Settings;
+            var items = Ordered(before);
+            var first = items.FirstOrDefault()?.Id ?? Guid.Empty;
+            var last = items.LastOrDefault()?.Id ?? Guid.Empty;
+            Assert.False(editor.CanMoveItem(null, 1));
+            Assert.False(editor.CanMoveItem(first, -1));
+            Assert.False(editor.CanMoveItem(last, 1));
+            Assert.False(editor.MoveItem(first, -1));
+            Assert.False(editor.MoveItem(last, 1));
+            Assert.False(editor.MoveItem(Guid.Empty, 1));
+            Assert.False(editor.MoveItem(first, 0));
+            Assert.False(editor.MoveItem(first, int.MaxValue));
+            Assert.Same(before, editor.Draft.Settings);
+            Assert.False(editor.HasChanges);
+        }
+    }
+
+    [Fact]
+    public void ReorderedItemsRoundTripAndJumpTasksOnlyChangeTheirOrder()
+    {
+        var settings = ReorderSettings();
+        var live = new GroupController(settings with { Items = settings.Items.Select(i => i with { Enabled = true }).ToArray() });
+        var editor = new GroupEditor(live);
+        var adapter = Tasks();
+        var before = adapter.Create(live.Settings, M2Settings.FirstGroupId);
+        var first = Ordered(live.Settings)[0].Id;
+        Assert.True(editor.MoveItem(first, 1));
+        var expected = Ordered(editor.Draft.Settings).Select(i => i.Id).ToArray();
+        var applies = 0;
+        Assert.True(editor.Save(new(live, adapter, Store, _ => applies++, _ => { })).Saved);
+        Assert.Equal(1, applies);
+        var restarted = new GroupController(Store.Load().Settings!);
+        Assert.Equal(expected, Ordered(restarted.Settings).Select(i => i.Id));
+        Assert.Equal(M2Settings.SecondGroupId, restarted.ActiveGroupId);
+        var tasks = adapter.Create(restarted.Settings, M2Settings.FirstGroupId);
+        Assert.Equal(Ordered(restarted.Settings).Where(i => i.Enabled).Select(i => i.Name), tasks.SkipLast(2).Select(t => t.Title));
+        // Includes RunItem GUID arguments, navigation commands, targets and icon metadata.
+        foreach (var task in before)
+        {
+            var after = tasks.Single(t => t.Title == task.Title);
+            Assert.Equal((task.Arguments, task.ApplicationPath, task.WorkingDirectory, task.Description, task.IconResourcePath, task.IconResourceIndex),
+                (after.Arguments, after.ApplicationPath, after.WorkingDirectory, after.Description, after.IconResourcePath, after.IconResourceIndex));
+        }
+        Assert.Equal(before.TakeLast(2).Select(t => t.Title), tasks.TakeLast(2).Select(t => t.Title));
+        Assert.False(editor.HasChanges);
+    }
+
+    [Fact]
+    public void FailedReorderSaveRetainsDraftAndRetrySeparatesShellFailure()
+    {
+        var live = new GroupController(ReorderSettings());
+        Assert.True(Store.Save(live.Settings).Success);
+        var bytes = File.ReadAllBytes(Store.FilePath);
+        var original = live.Settings;
+        var editor = new GroupEditor(live);
+        Assert.True(editor.MoveItem(Ordered(original)[0].Id, 1));
+        var draft = Json(editor.Draft.Settings);
+        var applies = 0;
+        var failed = editor.Save(new(live, Tasks(), new FailingStore(false), _ => applies++, _ => { }));
+        Assert.False(failed.Saved);
+        Assert.True(editor.HasChanges);
+        Assert.Equal(draft, Json(editor.Draft.Settings));
+        Assert.Same(original, live.Settings);
+        Assert.Equal(bytes, File.ReadAllBytes(Store.FilePath));
+        Assert.Equal(0, applies);
+        var retry = editor.Save(new(live, Tasks(), Store, _ => throw new IOException("fake Shell failure"), _ => { }));
+        Assert.True(retry.Saved);
+        Assert.False(retry.ShellUpdated);
+        Assert.Equal("ShellUpdateFailed", Assert.Single(retry.Errors).Code);
+        Assert.Equal(draft, Json(Store.Load().Settings!));
+        Assert.False(editor.HasChanges);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);

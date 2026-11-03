@@ -28,6 +28,30 @@ public sealed class GroupEditor
     public void UpdateItem(LauncherItem item) => Draft.UpdateItem(item);
     public void DeleteItem(Guid id) => Draft.RemoveItem(id);
 
+    private LauncherItem[] OrderedItems(Guid groupId) => Draft.Settings.Items.Where(i => i.GroupId == groupId)
+        .OrderBy(i => i.Order).ThenBy(i => i.Id).ToArray();
+
+    public bool CanMoveItem(Guid? itemId, int offset)
+    {
+        if (offset is not (-1 or 1)) return false;
+        var item = Draft.Settings.Items.SingleOrDefault(i => i.Id == itemId);
+        if (item is null) return false;
+        var ordered = OrderedItems(item.GroupId);
+        var index = Array.FindIndex(ordered, i => i.Id == item.Id);
+        return index + offset >= 0 && index + offset < ordered.Length;
+    }
+
+    public bool MoveItem(Guid itemId, int offset)
+    {
+        if (!CanMoveItem(itemId, offset)) return false;
+        var item = Draft.FindItem(itemId);
+        var ids = OrderedItems(item.GroupId).Select(i => i.Id).ToArray();
+        var index = Array.IndexOf(ids, itemId);
+        (ids[index], ids[index + offset]) = (ids[index + offset], ids[index]);
+        Draft.ReorderItems(item.GroupId, ids);
+        return true;
+    }
+
     public string? DeleteBlockReason(Guid id)
     {
         var group = Draft.Settings.Groups.Single(g => g.Id == id);
