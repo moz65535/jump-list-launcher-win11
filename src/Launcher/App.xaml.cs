@@ -78,8 +78,7 @@ public partial class App : Application
             }
 #if JLL_DEV_NAV_ASM
             // Owner only. Explorer-launched command clients never depend on this selector.
-            var taskTargets = DevTaskTargets.Create(DevTaskTargets.ParseMode(
-                Environment.GetEnvironmentVariable(DevTaskTargets.SelectorVariable)), Environment.ProcessPath);
+            var transportOverride = Environment.GetEnvironmentVariable(DevTaskTargets.SelectorVariable);
 #endif
             log = new IpcLog();
             AppIdentity.SetCurrentProcess(log.Write);
@@ -96,13 +95,17 @@ public partial class App : Application
             var shellEnabled = AppIdentity.ShellEnabled;
             if (!shellEnabled) log.Write("Shell registration disabled (Dev opt-in or isolated test scope)");
             var shell = shellEnabled ? new ShellJumpList(this, log.Write) : null;
-            var jumpLists = new JumpListService(groups,
-                new M2JumpTasksAdapter(new SampleJumpTasks(System.IO.Path.Combine(AppContext.BaseDirectory, AppIdentity.IsDev ? "JumpRunAsm.exe" : "JumpCommand.exe"), log.Write
 #if JLL_DEV_NAV_ASM
-                    , taskTargets
-#endif
-                    )),
+            var jumpLists = new JumpListService(groups, settings => new M2JumpTasksAdapter(
+                new SampleJumpTasks(System.IO.Path.Combine(AppContext.BaseDirectory, "JumpRunAsm.exe"), log.Write,
+                    DevTaskTargets.Create(DevTaskTargets.ResolveMode(transportOverride,
+                        settings.AppSettings.DevJumpListTransport), Environment.ProcessPath))),
                 store, tasks => { if (shell is not null) shell.Apply(tasks); }, log.Write);
+#else
+            var jumpLists = new JumpListService(groups,
+                new M2JumpTasksAdapter(new SampleJumpTasks(System.IO.Path.Combine(AppContext.BaseDirectory, "JumpCommand.exe"), log.Write)),
+                store, tasks => { if (shell is not null) shell.Apply(tasks); }, log.Write);
+#endif
             var window = new MainWindow(groups, jumpLists);
             MainWindow = window;
             window.Closing += WindowClosing;
@@ -180,7 +183,7 @@ public partial class App : Application
 #if JLL_DEV_NAV_ASM
             _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
-                if (taskTargets.Mode == DevLinkMode.Masm && !stopping && !Dispatcher.HasShutdownStarted)
+                if (DevTaskTargets.ResolveMode(transportOverride, groups.Settings.AppSettings.DevJumpListTransport) == DevLinkMode.Masm && !stopping && !Dispatcher.HasShutdownStarted)
                     _ = navigationWarmup.StartOnce(AppContext.BaseDirectory, log.Write);
             }));
 #endif

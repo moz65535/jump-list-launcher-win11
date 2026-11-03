@@ -6,7 +6,7 @@ public sealed class GroupEditor
     private readonly GroupController live;
     private LauncherSettings baseline;
     public GroupController Draft { get; private set; }
-    public bool HasChanges => !Draft.Settings.Groups.SequenceEqual(baseline.Groups) || !Draft.Settings.Items.SequenceEqual(baseline.Items);
+    public bool HasChanges => !Draft.Settings.Groups.SequenceEqual(baseline.Groups) || !Draft.Settings.Items.SequenceEqual(baseline.Items) || Draft.Settings.AppSettings != baseline.AppSettings;
 
     public GroupEditor(GroupController live)
     {
@@ -14,6 +14,13 @@ public sealed class GroupEditor
         baseline = live.Settings;
         Draft = new(baseline);
     }
+
+#if JLL_DEV_NAV_ASM
+    public void SetDevTransport(DevLinkMode mode) => Draft.ReplaceSavedSettings(Draft.Settings with
+    {
+        AppSettings = Draft.Settings.AppSettings with { DevJumpListTransport = DevTaskTargets.SettingValue(mode) }
+    });
+#endif
 
     public Guid Add(string name) => Draft.AddGroup(name);
     public void Rename(Guid id, string name) => Draft.RenameGroup(id, name);

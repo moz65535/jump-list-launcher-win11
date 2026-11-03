@@ -137,3 +137,13 @@ Dev の .lnk 登録・重複登録・解除は一時ディレクトリで実施�
 実 Shell で PASS と判定していない。利用者が上記登録手順後に確認する必要がある。
 旧実機テストの EXE 名・出力先・Dev override のパスと二重起動後の期待値も合わせたが、
 その実機テスト群全体は再実行していない。
+
+## DevのJumpList方式を保存する（LauncherDirect）
+
+Dev画面下部の「JumpList起動方式」でMASM／LauncherDirectを選び、上部の「保存」でグループ・アイテムとまとめて確定する。「変更を戻す」では未保存の選択も取り消す。選択だけではShell更新を行わず、保存後に既存の更新処理を使う。Shell更新失敗時は設定保存と更新失敗を分けて表示する。次回起動も保存した方式を使う。
+
+Dev専用settings.jsonのappSettings.devJumpListTransportにMasmまたはLauncherDirectを保存する。項目なしはMASM。既存グループ・アイテムとschemaVersion=1を維持する。未知の値・型はMASMとして扱い、この項目だけを理由に起動を止めない。
+
+JLL_DEV_JUMPLIST_TRANSPORTはプロセス内の上書きとして残す。未設定なら保存値、保存値なしならMASM。有効値はMasm／LauncherDirectで大文字小文字を区別する。不正な上書き値は無視し、有効な保存値へフォールバックする。保存値も未設定または不正ならMASMを使用する。上書きによって保存値は変更しない。UIに現在の有効方式と上書きの有無を表示する。
+
+Directは稼働中Dev本体への--next／--previous／--run-item GUID_Nを使用する。方式選択はコマンド受信の許可条件ではないため、古いDirect taskも受信処理へ到達できる。MASM helperは保持する。Stableには設定項目・選択UI・Direct設定処理を含めず、既存C++ helperと既存設定形式を維持する。

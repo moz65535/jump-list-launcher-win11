@@ -44,6 +44,11 @@ public sealed record LauncherGroup
 
 public sealed record AppSettings
 {
+#if JLL_DEV_NAV_ASM
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [System.Text.Json.Serialization.JsonConverter(typeof(DevTransportSettingConverter))]
+    public string? DevJumpListTransport { get; init; }
+#endif
     public bool StartAtSignIn { get; init; }
     public bool StartMinimized { get; init; }
     public CloseBehavior CloseBehavior { get; init; } = CloseBehavior.Exit;

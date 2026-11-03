@@ -55,6 +55,7 @@
    </Border>
   </Grid>
   <StackPanel Grid.Row="2" Margin="4,16,4,0">
+   <StackPanel x:Name="DevTransportPanel" Visibility="Collapsed" Margin="0,0,0,8"/>
    <TextBlock x:Name="GroupText" FontSize="12" TextTrimming="CharacterEllipsis" Opacity="0.7"/>
    <TextBlock x:Name="DirtyText" FontWeight="SemiBold" Margin="0,6,0,0"/>
    <TextBlock x:Name="StatusText" Text="グループ・アイテムの変更は上部の「保存」でまとめて確定します。" TextWrapping="Wrap" Margin="0,6,0,0"/>

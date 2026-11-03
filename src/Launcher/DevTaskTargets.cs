@@ -16,6 +16,18 @@ public sealed class DevTaskTargets
         "LauncherDirect" => DevLinkMode.Direct,
         _ => throw new ArgumentException("Invalid Dev transport selector.", nameof(value))
     };
+    // Only recognized overrides take precedence over the saved Dev setting.
+    public static DevLinkMode ResolveMode(string? processOverride, string? saved) =>
+        (processOverride is "Masm" or "LauncherDirect" ? processOverride : saved) == "LauncherDirect"
+            ? DevLinkMode.Direct : DevLinkMode.Masm;
+
+    public static string SettingValue(DevLinkMode mode) => mode switch
+    {
+        DevLinkMode.Masm => "Masm",
+        DevLinkMode.Direct => "LauncherDirect",
+        _ => throw new ArgumentOutOfRangeException(nameof(mode))
+    };
+
     public static DevTaskTargets Create(DevLinkMode mode, string? image)
     {
         if (mode == DevLinkMode.Masm) return new(mode, null);
@@ -30,4 +42,18 @@ public sealed class DevTaskTargets
                 throw new ArgumentException("Direct mode does not support reparse image paths.", nameof(image));
         return new(mode, path);
     }
+}
+
+public sealed class DevTransportSettingConverter : System.Text.Json.Serialization.JsonConverter<string>
+{
+    public override string? Read(ref System.Text.Json.Utf8JsonReader reader, Type type,
+        System.Text.Json.JsonSerializerOptions options)
+    {
+        if (reader.TokenType == System.Text.Json.JsonTokenType.String) return reader.GetString();
+        reader.Skip();
+        return null;
+    }
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, string value,
+        System.Text.Json.JsonSerializerOptions options) => writer.WriteStringValue(value);
 }

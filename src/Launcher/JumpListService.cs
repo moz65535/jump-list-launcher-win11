@@ -22,6 +22,13 @@ public sealed class JumpListService
         : this(groups, group => tasks.Create(groups.Settings, groups.OrderedGroups[group].Id),
             _ => store.Save(groups.Settings), apply, log) { settingsStore = store; }
 
+#if JLL_DEV_NAV_ASM
+    public JumpListService(GroupController groups, Func<LauncherSettings, M2JumpTasksAdapter> tasks,
+        ISettingsStore store, Action<IReadOnlyList<JumpTask>> apply, Action<string> log)
+        : this(groups, group => tasks(groups.Settings).Create(groups.Settings, groups.OrderedGroups[group].Id),
+            _ => store.Save(groups.Settings), apply, log) { settingsStore = store; }
+#endif
+
     private JumpListService(GroupController groups, Func<int, IReadOnlyList<JumpTask>> create,
         Func<int, SettingsSaveResult> save, Action<IReadOnlyList<JumpTask>> apply, Action<string> log)
     {
@@ -60,7 +67,12 @@ public sealed class JumpListService
             return Fail("EditConflict", "保存直前に設定が変更されました。再試行してください。");
         var errors = SettingsValidation.Validate(candidate);
         if (errors.Count != 0) return new(false, ShellStateKnown, errors);
-        if (candidate.SchemaVersion != expected.SchemaVersion || candidate.AppSettings != expected.AppSettings ||
+        var allowedAppSettings = expected.AppSettings;
+#if JLL_DEV_NAV_ASM
+        if (!groupsOnly) allowedAppSettings = allowedAppSettings with
+            { DevJumpListTransport = candidate.AppSettings.DevJumpListTransport };
+#endif
+        if (candidate.SchemaVersion != expected.SchemaVersion || candidate.AppSettings != allowedAppSettings ||
             (groupsOnly && !candidate.Items.SequenceEqual(expected.Items)))
             return Fail("GroupEditsOnly", "この保存操作ではアイテムまたはアプリ設定は変更できません。");
         // Copy caller-owned collections before any write; validation has no side effects.

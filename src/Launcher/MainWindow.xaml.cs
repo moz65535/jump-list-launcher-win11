@@ -16,6 +16,46 @@ public partial class MainWindow : Window
     private ItemEditDraft? itemDraft;
     private bool HasChanges => editor.HasChanges || itemDraft?.HasChanges == true;
 
+#if JLL_DEV_NAV_ASM
+    private ComboBox? transportChoice;
+    private TextBlock? transportStatus;
+
+    private void InitializeTransportChoice()
+    {
+        DevTransportPanel.Visibility = Visibility.Visible;
+        DevTransportPanel.Children.Add(new TextBlock { Text = "JumpList起動方式", FontWeight = FontWeights.SemiBold });
+        transportChoice = new ComboBox { ItemsSource = new[] { "MASM（従来方式）", "LauncherDirect（アプリ本体へ直接送信）" },
+            HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 330, Margin = new Thickness(0, 4, 0, 4) };
+        System.Windows.Automation.AutomationProperties.SetName(transportChoice, "JumpList起動方式");
+        transportChoice.SelectionChanged += (_, _) =>
+        {
+            if (rebuildingOverview) return;
+            editor.SetDevTransport(transportChoice.SelectedIndex == 1 ? DevLinkMode.Direct : DevLinkMode.Masm);
+            RefreshTransportChoice();
+            UpdateDirtyState();
+        };
+        DevTransportPanel.Children.Add(transportChoice);
+        DevTransportPanel.Children.Add(new TextBlock { Text = "MASMは従来のヘルパーを使用します。LauncherDirectは常駐中のDevアプリへ送信します。上部の「保存」で反映します。",
+            TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+        transportStatus = new TextBlock { FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
+        DevTransportPanel.Children.Add(transportStatus);
+    }
+
+    private void RefreshTransportChoice()
+    {
+        if (transportChoice is null || transportStatus is null) return;
+        var saved = editor.Draft.Settings.AppSettings.DevJumpListTransport;
+        var selected = DevTaskTargets.ResolveMode(null, saved) == DevLinkMode.Direct ? 1 : 0;
+        if (transportChoice.SelectedIndex != selected) transportChoice.SelectedIndex = selected;
+        var processOverride = Environment.GetEnvironmentVariable(DevTaskTargets.SelectorVariable);
+        var effective = DevTaskTargets.ResolveMode(processOverride, groups.Settings.AppSettings.DevJumpListTransport);
+        transportStatus.Text = $"現在の有効方式: {(effective == DevLinkMode.Direct ? "LauncherDirect" : "MASM")}"
+            + (processOverride is null ? "" : processOverride is "Masm" or "LauncherDirect"
+                ? "（環境変数をこの起動中だけ優先。保存する選択値は変更しません）"
+                : "（無効な環境変数は無視。保存する選択値は変更しません）");
+    }
+#endif
+
     public MainWindow(GroupController groups, JumpListService jumpLists)
     {
         this.groups = groups;
@@ -23,6 +63,9 @@ public partial class MainWindow : Window
         editor = new(groups);
         selectedGroupId = groups.ActiveGroupId;
         InitializeComponent();
+#if JLL_DEV_NAV_ASM
+        InitializeTransportChoice();
+#endif
         if (AppIdentity.IsDev) CheckButton.Content = "動作確認";
         Title = AppIdentity.DisplayName;
         AppNameText.Text = AppIdentity.DisplayName;
@@ -48,6 +91,9 @@ public partial class MainWindow : Window
             ItemList.ItemsSource = overview.Items;
             ItemList.SelectedValue = selectedItemId;
             EmptyItemsText.Text = overview.EmptyText;
+#if JLL_DEV_NAV_ASM
+            RefreshTransportChoice();
+#endif
             UpdateDirtyState();
             UpdateDetails();
         }

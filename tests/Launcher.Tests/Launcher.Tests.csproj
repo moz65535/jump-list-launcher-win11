@@ -15,7 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Remove="DevNavigationReceiverTests.cs;DevRunItemReceiverTests.cs;DevRunItemEndToEndTests.cs;DevNavWarmupTests.cs;DevDirectPhaseATests.cs" Condition="'$(LauncherChannel)' != 'Dev'" />
+    <Compile Remove="DevNavigationReceiverTests.cs;DevRunItemReceiverTests.cs;DevRunItemEndToEndTests.cs;DevNavWarmupTests.cs;DevDirectPhaseATests.cs;DevTransportSettingsTests.cs" Condition="'$(LauncherChannel)' != 'Dev'" />
     <Using Include="Xunit" />
   </ItemGroup>
 
