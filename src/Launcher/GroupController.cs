@@ -27,6 +27,9 @@ public sealed class GroupController
         Settings = Snapshot(settings);
     }
 
+    // Used only after the UI candidate has been validated and persisted successfully.
+    internal void ReplaceSavedSettings(LauncherSettings settings) => Commit(settings);
+
     private LauncherGroup Group(Guid id) => Settings.Groups.SingleOrDefault(g => g.Id == id)
         ?? throw new ArgumentException("Group does not exist.", nameof(id));
     public LauncherItem FindItem(Guid id) => Settings.Items.SingleOrDefault(i => i.Id == id)
@@ -121,6 +124,29 @@ public sealed class GroupController
     }
     public int NextGroup(GroupCommand command) => OrderedGroups.ToList().FindIndex(g => g.Id == NextGroupId(command));
     public int ChangeGroup(GroupCommand command) { SetGroup(NextGroup(command)); return CurrentGroup; }
+
+    public void AddItem(LauncherItem item)
+    {
+        Group(item.GroupId);
+        if (item.Id == Guid.Empty || Settings.Items.Any(i => i.Id == item.Id))
+            throw new ArgumentException("Item ID must be unique and nonempty.", nameof(item));
+        var order = Settings.Items.Where(i => i.GroupId == item.GroupId).Select(i => i.Order).DefaultIfEmpty(-1).Max();
+        Commit(Settings with { Items = Settings.Items.Append(item with { Order = checked(order + 1) }).ToArray() });
+    }
+
+    public void UpdateItem(LauncherItem item)
+    {
+        var original = FindItem(item.Id);
+        if (item.GroupId != original.GroupId || item.Order != original.Order)
+            throw new ArgumentException("Editing cannot change item group or order.", nameof(item));
+        Commit(Settings with { Items = Settings.Items.Select(i => i.Id == item.Id ? item : i).ToArray() });
+    }
+
+    public void RemoveItem(Guid id)
+    {
+        FindItem(id);
+        Commit(Settings with { Items = Settings.Items.Where(i => i.Id != id).ToArray() });
+    }
 
     public void MoveItemToGroup(Guid itemId, Guid groupId)
     {

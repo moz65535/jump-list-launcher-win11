@@ -81,7 +81,7 @@ public static class LauncherShortcut
         finally { Marshal.FinalReleaseComObject(link); }
         Verify(shortcut, executable, appId);
     }
-    private static void Verify(string shortcut, string executable, string appId)
+    public static void Verify(string shortcut, string executable, string appId)
     {
         object link = new ShellLink();
         try

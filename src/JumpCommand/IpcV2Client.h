@@ -12,7 +12,7 @@ struct V2Timeouts {
 };
 struct V2Names { std::wstring pipe, instance, gate; };
 inline V2Names v2_names(const std::wstring& sid, unsigned session) {
-    const auto scope = L"JumpListLauncher." + sid + L"." + std::to_wstring(session);
+    const auto scope = channel_prefix() + L"." + sid + L"." + std::to_wstring(session);
     return { L"\\\\.\\pipe\\" + scope + L".v2", L"Local\\" + scope + L".instance", L"Local\\" + scope + L".startup" };
 }
 inline bool canonical_guid(std::wstring_view value) {

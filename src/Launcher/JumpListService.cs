@@ -10,6 +10,7 @@ public sealed class JumpListService
     private readonly Func<int, SettingsSaveResult> save;
     private readonly Action<IReadOnlyList<JumpTask>> apply;
     private readonly Action<string> log;
+    private readonly ISettingsStore? settingsStore;
     // Retain the M2 test seam; production startup uses only the settings-store overload.
     public JumpListService(GroupController groups, SampleJumpTasks tasks, GroupStateStore store,
         Action<IReadOnlyList<JumpTask>> apply, Action<string> log)
@@ -19,7 +20,7 @@ public sealed class JumpListService
     public JumpListService(GroupController groups, M2JumpTasksAdapter tasks, ISettingsStore store,
         Action<IReadOnlyList<JumpTask>> apply, Action<string> log)
         : this(groups, group => tasks.Create(groups.Settings, groups.OrderedGroups[group].Id),
-            _ => store.Save(groups.Settings), apply, log) { }
+            _ => store.Save(groups.Settings), apply, log) { settingsStore = store; }
 
     private JumpListService(GroupController groups, Func<int, IReadOnlyList<JumpTask>> create,
         Func<int, SettingsSaveResult> save, Action<IReadOnlyList<JumpTask>> apply, Action<string> log)
@@ -40,6 +41,55 @@ public sealed class JumpListService
         apply(create(groups.CurrentGroup));
         ShellStateKnown = true;
         log($"JumpList initialized: group {groups.CurrentGroup}");
+    }
+
+    // Separate from NEXT/PREV: failed UI persistence must not commit the draft or touch Shell.
+    public GroupEditSaveResult SaveGroupEdits(LauncherSettings candidate, LauncherSettings expected)
+        => SaveEditsCore(candidate, expected, groupsOnly: true);
+
+    public GroupEditSaveResult SaveEdits(LauncherSettings candidate, LauncherSettings expected)
+        => SaveEditsCore(candidate, expected, groupsOnly: false);
+
+    private GroupEditSaveResult SaveEditsCore(LauncherSettings candidate, LauncherSettings expected, bool groupsOnly)
+    {
+        GroupEditSaveResult Fail(string code, string message) =>
+            new(false, ShellStateKnown, [new("$", code, message)]);
+        if (updating) return Fail("Busy", "JumpListの更新中です。更新後に再試行してください。");
+        if (settingsStore is null) return Fail("StoreUnavailable", "設定保存先が接続されていません。");
+        if (!ReferenceEquals(groups.Settings, expected))
+            return Fail("EditConflict", "保存直前に設定が変更されました。再試行してください。");
+        var errors = SettingsValidation.Validate(candidate);
+        if (errors.Count != 0) return new(false, ShellStateKnown, errors);
+        if (candidate.SchemaVersion != expected.SchemaVersion || candidate.AppSettings != expected.AppSettings ||
+            (groupsOnly && !candidate.Items.SequenceEqual(expected.Items)))
+            return Fail("GroupEditsOnly", "この保存操作ではアイテムまたはアプリ設定は変更できません。");
+        // Copy caller-owned collections before any write; validation has no side effects.
+        candidate = new GroupController(candidate).Settings;
+        updating = true;
+        try
+        {
+            try { LastSaveResult = settingsStore.Save(candidate); }
+            catch (Exception exception)
+            {
+                LastSaveResult = new(false, [new("$", "SaveException", exception.Message)]);
+            }
+            if (!LastSaveResult.Success) return new(false, ShellStateKnown, LastSaveResult.Errors);
+
+            groups.ReplaceSavedSettings(candidate);
+            // Disk is committed. A Shell failure must be reported separately, never undo the saved data.
+            try
+            {
+                apply(create(groups.CurrentGroup));
+                ShellStateKnown = true;
+                return new(true, true, []);
+            }
+            catch (Exception exception)
+            {
+                ShellStateKnown = false;
+                return new(true, false, [new("$", "ShellUpdateFailed", exception.Message)]);
+            }
+        }
+        finally { updating = false; }
     }
 
     public int ChangeGroup(GroupCommand command, CancellationToken cancellation = default)

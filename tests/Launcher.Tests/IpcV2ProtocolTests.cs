@@ -202,7 +202,7 @@ public class IpcV2ProtocolTests
     [Fact]
     public void NamesAndIdentityIncludeActualSidAndSession()
     {
-        Assert.Equal("JumpListLauncher.S-1-5-21-1.12.v2", IpcV2Protocol.Name("S-1-5-21-1", 12));
+        Assert.Equal(AppIdentity.Prefix + ".S-1-5-21-1.12.v2", IpcV2Protocol.Name("S-1-5-21-1", 12));
         Assert.False(IpcClientIdentity.Matches("other", 12, "same", 12));
         Assert.False(IpcClientIdentity.Matches("same", 13, "same", 12));
         Assert.True(IpcClientIdentity.Matches("same", 12, "same", 12));

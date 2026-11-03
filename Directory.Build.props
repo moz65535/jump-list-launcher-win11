@@ -1,4 +1,10 @@
 <Project>
+  <Import Project="$(MSBuildThisFileDirectory)Launcher.Channels.props" />
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
+    <BaseOutputPath>$(MSBuildThisFileDirectory)artifacts/bin/$(LauncherChannel)/$(MSBuildProjectName)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)artifacts/obj/$(LauncherChannel)/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

@@ -1,14 +1,66 @@
-<Window x:Class="Launcher.MainWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="JumpList Launcher for Windows 11" Height="320" Width="580" MinHeight="320" MinWidth="480" ShowInTaskbar="True">
-    <StackPanel Margin="24">
-        <TextBlock Text="JumpList Launcher for Windows 11" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
-        <TextBlock Text="タスクバーを右クリックして、アプリ起動とグループ切り替えを利用できます。" Margin="0,16,0,16" TextWrapping="Wrap" />
-        <TextBlock x:Name="GroupText" Text="現在グループ: 0" FontSize="18" Margin="0,0,0,12" />
-        <Button x:Name="CheckButton" Content="JumpCommand の動作確認" HorizontalAlignment="Left"
-                Padding="16,8" Click="CheckJumpCommand_Click" />
-        <TextBlock x:Name="StatusText" Text="動作確認ボタンでネイティブ実行ファイルを呼び出します。"
-                   Margin="0,16,0,0" TextWrapping="Wrap" />
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Launcher" x:Class="Launcher.MainWindow" Title="JumpList Launcher for Windows 11" Width="1240" Height="800" MinWidth="1040" MinHeight="640" Background="{DynamicResource ApplicationBackgroundBrush}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontFamily="Yu Gothic UI" FontSize="14">
+ <Grid Margin="24">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Grid Margin="0,0,0,24"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <StackPanel><TextBlock x:Name="AppNameText" Text="JumpList Launcher" FontSize="26" FontWeight="SemiBold"/><TextBlock x:Name="ChannelText" Text="設定 / グループ管理" Margin="0,6,0,0" Opacity="0.7"/></StackPanel>
+   <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+    <Button x:Name="CancelButton" Content="変更を戻す（_U）" Click="Cancel_Click" Padding="12,10" Margin="0,0,8,0"/>
+    <Button x:Name="SaveButton" Content="保存（_S）" Click="Save_Click" Padding="16,10" Margin="0,0,8,0"/>
+    <Button Content="◐ テーマ切替" Click="Theme_Click" Padding="12,10"/>
+   </StackPanel>
+  </Grid>
+  <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="240"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*" MinWidth="230"/><ColumnDefinition Width="16"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
+   <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
+    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <StackPanel Margin="4,8,4,16">
+      <TextBlock Text="グループ" FontSize="18" FontWeight="SemiBold" Margin="4,0,0,12"/>
+      <StackPanel Orientation="Horizontal">
+       <Button x:Name="AddButton" Content="追加" MinWidth="0" Click="Add_Click" Padding="8" Margin="0,0,4,0"/>
+       <Button x:Name="RenameButton" Content="名前変更" MinWidth="0" Click="Rename_Click" Padding="8" Margin="0,0,4,0"/>
+       <Button x:Name="DeleteButton" Content="削除" MinWidth="0" Click="Delete_Click" Padding="8"/>
+      </StackPanel>
+     </StackPanel>
+     <ListBox ScrollViewer.HorizontalScrollBarVisibility="Disabled" Grid.Row="1" x:Name="GroupList" SelectedValuePath="Id" SelectionChanged="GroupList_SelectionChanged" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch">
+      <ListBox.ItemTemplate><DataTemplate>
+       <StackPanel Margin="6,10">
+        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+        <TextBlock Text="{Binding PublicationText}" FontSize="12" Opacity="0.7" Margin="0,4,0,0"/>
+        <TextBlock Text="{Binding IdentityText}" FontSize="11" Opacity="0.55" TextTrimming="CharacterEllipsis" ToolTip="{Binding IdentityText}"/>
+       </StackPanel>
+      </DataTemplate></ListBox.ItemTemplate>
+     </ListBox><TextBlock Grid.Row="2" Text="選択は閲覧用です。&#10;アクティブグループは変わりません。" TextWrapping="Wrap" Margin="8" FontSize="12" Opacity="0.6"/>
+    </Grid>
+   </Border>
+   <Grid Grid.Column="2"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <TextBlock x:Name="BrowsedGroupText" TextTrimming="CharacterEllipsis" FontSize="22" FontWeight="SemiBold" Margin="4,8,0,6"/>
+    <StackPanel Grid.Row="1" Margin="4,0,0,12">
+     <TextBlock x:Name="CountText" Opacity="0.65" Margin="0,0,0,8"/>
+     <WrapPanel><Button Content="アイテム追加（_I）" Click="AddItem_Click" Padding="8" Margin="0,0,6,4"/>
+      <Button x:Name="DeleteItemButton" Content="削除（_D）" Click="DeleteItem_Click" Padding="8" Margin="0,0,0,4"/></WrapPanel>
     </StackPanel>
+    <Grid Grid.Row="2"><TextBlock Panel.ZIndex="1" IsHitTestVisible="False" x:Name="EmptyItemsText" TextWrapping="Wrap" Margin="16,24" Opacity="0.7"/>
+     <ListBox ScrollViewer.HorizontalScrollBarVisibility="Disabled" x:Name="ItemList" SelectedValuePath="Id" SelectionChanged="ItemList_SelectionChanged" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch">
+      <ListBox.ItemTemplate><DataTemplate><Grid Margin="8,12"><Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+       <Border Width="32" Height="32" CornerRadius="8" Background="#243B82F6" VerticalAlignment="Center"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE8A5;" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18"/></Border>
+       <StackPanel Grid.Column="1"><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding TargetTypeText}" Opacity="0.65" FontSize="12" Margin="0,5,0,0"/><TextBlock Text="{Binding EnabledText}" FontSize="12" Opacity="0.7" Margin="0,4,0,0"/></StackPanel>
+      </Grid></DataTemplate></ListBox.ItemTemplate>
+     </ListBox>
+    </Grid>
+   </Grid>
+   <Border Grid.Column="4" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="20">
+    <ScrollViewer x:Name="DetailsPanel" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"><StackPanel>
+     <TextBlock x:Name="NoItemText" Text="アイテムを選択するか「アイテム追加」を押してください。" TextWrapping="Wrap" Margin="0,0,0,16" Opacity="0.7"/>
+     <local:ItemEditorControl x:Name="ItemEditor" ApplyRequested="ApplyItem_Click" RevertRequested="RevertItem_Click"/>
+    </StackPanel></ScrollViewer>
+   </Border>
+  </Grid>
+  <StackPanel Grid.Row="2" Margin="4,16,4,0">
+   <TextBlock x:Name="GroupText" FontSize="12" TextTrimming="CharacterEllipsis" Opacity="0.7"/>
+   <TextBlock x:Name="DirtyText" FontWeight="SemiBold" Margin="0,6,0,0"/>
+   <TextBlock x:Name="StatusText" Text="グループ・アイテムの変更は上部の「保存」でまとめて確定します。" TextWrapping="Wrap" Margin="0,6,0,0"/>
+   <Expander Header="動作確認" Margin="0,8,0,0">
+    <Button x:Name="CheckButton" Content="JumpCommand の動作確認" HorizontalAlignment="Left" Padding="12,8" Click="CheckJumpCommand_Click"/>
+   </Expander>
+  </StackPanel>
+ </Grid>
 </Window>

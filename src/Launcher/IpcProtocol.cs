@@ -14,7 +14,7 @@ public static class IpcProtocol
         {
             using var identity = WindowsIdentity.GetCurrent();
             using var process = Process.GetCurrentProcess();
-            return $"JumpListLauncher.v1.{identity.User!.Value}.session-{process.SessionId}";
+            return AppIdentity.V1Name(identity.User!.Value, process.SessionId);
         }
     }
 

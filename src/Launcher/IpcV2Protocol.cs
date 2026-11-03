@@ -40,9 +40,9 @@ public static class IpcV2Protocol
     public static string CurrentSid { get { using var identity = WindowsIdentity.GetCurrent(); return identity.User!.Value; } }
     public static int CurrentSession { get { using var process = Process.GetCurrentProcess(); return process.SessionId; } }
     public static string PipeName => Name(CurrentSid, CurrentSession);
-    public static string Name(string sid, int session) => $"JumpListLauncher.{sid}.{session}.v2";
-    public static string InstanceName(string sid, int session) => $"Local\\JumpListLauncher.{sid}.{session}.instance";
-    public static string GateName(string sid, int session) => $"Local\\JumpListLauncher.{sid}.{session}.startup";
+    public static string Name(string sid, int session) => AppIdentity.V2Name(sid, session);
+    public static string InstanceName(string sid, int session) => AppIdentity.InstanceName(sid, session);
+    public static string GateName(string sid, int session) => AppIdentity.GateName(sid, session);
     private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = MaximumDepth };
 
     public static byte[] Frame(object payload)
@@ -190,7 +190,7 @@ public static class IpcV2Protocol
             if (Text(element, "type") != "request") throw new IpcV2Exception("ProtocolViolation", "Expected one business request.");
             if (Version(Field(element, "protocol")) != new IpcVersion(2, 0)) throw new IpcV2Exception("UnsupportedVersion", "Request version differs from negotiation.");
             var command = Text(element, "command");
-            if (command is not ("NextGroup" or "PreviousGroup" or "RunItem" or "SelectGroup"))
+            if (command is not ("NextGroup" or "PreviousGroup" or "RunItem" or "SelectGroup" or "Activate"))
                 throw new IpcV2Exception("UnsupportedCommand", "Command is not implemented.");
             var payload = Field(element, "payload");
             if (command == "RunItem")

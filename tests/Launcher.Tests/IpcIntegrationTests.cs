@@ -26,6 +26,8 @@ public class IpcIntegrationTests
         }
     }
     internal static string Configuration => new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+    internal static string ChannelData(string root) => AppIdentity.IsDev ? Path.Combine(root, "Dev") : root;
+    internal static string DataOverride(string directory) => AppIdentity.IsDev ? Directory.GetParent(directory)!.FullName : directory;
 
     internal static async Task<int> InvokeHelper(string argument, string? dataDirectory = null, bool useV2 = false)
     {
@@ -37,7 +39,7 @@ public class IpcIntegrationTests
         };
         if (!useV2) start.ArgumentList.Add("--ipc-v1");
         start.ArgumentList.Add(argument);
-        start.Environment[AppDataPaths.OverrideVariable] = dataDirectory ?? Path.Combine(Root, "artifacts", "test-data", "native");
+        start.Environment[AppDataPaths.OverrideVariable] = DataOverride(dataDirectory ?? ChannelData(Path.Combine(Root, "artifacts", "test-data", "native")));
         using var process = Process.Start(start)!;
         try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); }
         catch

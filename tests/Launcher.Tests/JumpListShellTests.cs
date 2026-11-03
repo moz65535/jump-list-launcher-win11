@@ -3,14 +3,15 @@ using Xunit.Abstractions;
 
 namespace Launcher.Tests;
 
-// Real Explorer registration, not a mock of Shell display. Requires an interactive Windows session.
+// Stable: real Explorer registration. Dev: verify that the default policy suppresses registration.
+// Requires an interactive Windows session; never count the Dev branch as real Shell verification.
 [Collection("IPC")]
 public class JumpListShellTests(ITestOutputHelper output)
 {
     [Fact]
     public async Task ApplyFailureIsReturnedAsFailAndDoesNotAdvanceOrSaveGroup()
     {
-        var data = Path.Combine(IpcIntegrationTests.Root, "artifacts", "test-data", Guid.NewGuid().ToString("N"));
+        var data = IpcIntegrationTests.ChannelData(Path.Combine(IpcIntegrationTests.Root, "artifacts", "test-data", Guid.NewGuid().ToString("N")));
         var groups = new GroupController();
         var store = new GroupStateStore(data, _ => { });
         store.Save(0);
@@ -53,13 +54,13 @@ public class JumpListShellTests(ITestOutputHelper output)
     [Fact]
     public async Task RealShellAppliesSwitchesPersistsAndRestoresAfterRestart()
     {
-        var data = Path.Combine(IpcIntegrationTests.Root, "artifacts", "m2-shell", IpcIntegrationTests.Configuration, Guid.NewGuid().ToString("N"));
-        var executable = Path.Combine(IpcIntegrationTests.Root, "src", "Launcher", "bin", IpcIntegrationTests.Configuration, "net10.0-windows", "Launcher.exe");
+        var data = IpcIntegrationTests.ChannelData(Path.Combine(IpcIntegrationTests.Root, "artifacts", "m2-shell", IpcIntegrationTests.Configuration, Guid.NewGuid().ToString("N")));
+        var executable = Path.Combine(IpcIntegrationTests.Root, "artifacts", "bin", AppIdentity.Channel, "Launcher", IpcIntegrationTests.Configuration, "net10.0-windows", AppIdentity.ExecutableName);
         output.WriteLine("Real Shell test data: " + data);
         async Task Run(int initial, bool first)
         {
             var start = new ProcessStartInfo(executable) { UseShellExecute = false };
-            start.Environment[AppDataPaths.OverrideVariable] = data;
+            start.Environment[AppDataPaths.OverrideVariable] = IpcIntegrationTests.DataOverride(data);
             using var process = Process.Start(start)!;
             var log = Path.Combine(data, "logs", $"ipc-{process.Id}.log");
             try
@@ -72,7 +73,7 @@ public class JumpListShellTests(ITestOutputHelper output)
                 });
                 var initialLog = ReadLog(log);
                 Assert.Contains($"AppUserModelID={AppIdentity.Id} HRESULT=0x00000000", initialLog);
-                Assert.Contains("accepted=4, rejected=0", initialLog);
+                Assert.Contains(AppIdentity.IsDev ? "Shell registration disabled" : "accepted=4, rejected=0", initialLog);
                 Assert.DoesNotContain("failed", initialLog, StringComparison.OrdinalIgnoreCase);
                 if (first)
                 {

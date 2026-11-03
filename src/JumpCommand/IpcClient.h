@@ -2,6 +2,7 @@
 #include <string>
 #include <cstdint>
 #include "CommandLine.h"
+#include "ChannelIdentity.h"
 
 namespace jump_command {
 enum class ExitCode : int {

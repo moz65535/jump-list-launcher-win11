@@ -38,13 +38,17 @@ public static class M2Settings
     }
 }
 
-// Compatibility bridge only: do not interpret new target kinds or execution options here.
+// Preserve unchanged M2 direct tasks; other items use the channel RunItem GUID transport.
 public sealed class M2JumpTasksAdapter
 {
     private readonly IReadOnlyDictionary<Guid, JumpTask> samples;
+    private readonly string commandHelper;
+    private readonly string commandTarget;
     private readonly IReadOnlyList<JumpTask> navigation;
     public M2JumpTasksAdapter(SampleJumpTasks tasks)
     {
+        commandHelper = tasks.CommandHelperPath;
+        commandTarget = tasks.CommandTargetPath;
         var first = tasks.Create(0);
         var second = tasks.Create(1);
         samples = new Dictionary<Guid, JumpTask>
@@ -57,18 +61,30 @@ public sealed class M2JumpTasksAdapter
 
     public IReadOnlyList<JumpTask> Create(LauncherSettings settings, Guid groupId)
     {
-        var tasks = settings.Items.Where(i => i.GroupId == groupId && i.Enabled && samples.ContainsKey(i.Id))
-            .Where(i => i.TargetType == TargetType.Executable &&
-                string.Equals(i.Target, samples[i.Id].ApplicationPath, StringComparison.OrdinalIgnoreCase) &&
-                i.Arguments == "" && !i.RunAsAdministrator && i.WindowState == LaunchWindowState.Normal &&
-                string.Equals(i.WorkingDirectory, samples[i.Id].WorkingDirectory, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(i => i.Order).ThenBy(i => i.Id).Select(i => new JumpTask
-            {
-                Title = i.Name, Description = i.Description, ApplicationPath = samples[i.Id].ApplicationPath,
-                Arguments = samples[i.Id].Arguments, WorkingDirectory = samples[i.Id].WorkingDirectory,
-                IconResourcePath = samples[i.Id].IconResourcePath, IconResourceIndex = samples[i.Id].IconResourceIndex
-            }).ToList();
+        var tasks = settings.Items.Where(i => i.GroupId == groupId && i.Enabled &&
+                settings.Groups.Any(g => g.Id == groupId && g.Enabled))
+            .OrderBy(i => i.Order).ThenBy(i => i.Id).Select(CreateItemTask).ToList();
         tasks.AddRange(navigation);
         return tasks;
+    }
+
+    private JumpTask CreateItemTask(LauncherItem item)
+    {
+        var direct = samples.TryGetValue(item.Id, out var sample) && item.TargetType == TargetType.Executable &&
+            string.Equals(item.Target, sample.ApplicationPath, StringComparison.OrdinalIgnoreCase) &&
+            item.Arguments == "" && !item.RunAsAdministrator && item.WindowState == LaunchWindowState.Normal &&
+            item.ShortcutMode == ShortcutMode.Reference && string.IsNullOrEmpty(item.SourceShortcutPath) &&
+            string.Equals(item.WorkingDirectory, sample.WorkingDirectory, StringComparison.OrdinalIgnoreCase);
+        var icon = item.Icon.Mode == IconMode.Auto
+            ? (item.TargetType is TargetType.Executable or TargetType.Shortcut ? item.Target : commandHelper)
+            : item.Icon.Path;
+        return new JumpTask
+        {
+            Title = item.Name, Description = item.Description,
+            ApplicationPath = direct ? sample!.ApplicationPath : commandTarget,
+            Arguments = direct ? sample!.Arguments : "--run-item " + item.Id.ToString(AppIdentity.IsDev ? "N" : "D"),
+            WorkingDirectory = direct ? sample!.WorkingDirectory : Path.GetDirectoryName(commandTarget),
+            IconResourcePath = icon, IconResourceIndex = item.Icon.ResourceIndex
+        };
     }
 }

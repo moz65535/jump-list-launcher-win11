@@ -1,18 +1,33 @@
 <Project>
+  <Target Name="ValidateLauncherChannel" BeforeTargets="PrepareForBuild;Restore;PrepareForPublish">
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(LauncherChannel)', '^(Stable|Dev)$'))" Text="LauncherChannel must be Stable or Dev (case-sensitive)." />
+  </Target>
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
+    <OutDir>$(MSBuildThisFileDirectory)artifacts/native/$(LauncherChannel)/x64/$(Configuration)/</OutDir>
+    <IntDir>$(MSBuildThisFileDirectory)artifacts/obj/$(LauncherChannel)/$(MSBuildProjectName)/$(Configuration)/</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
+    <ClCompile><AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+  </ItemDefinitionGroup>
+  <Target Name="GenerateChannelHeader" BeforeTargets="ClCompile" Condition="'$(MSBuildProjectExtension)' == '.vcxproj'" DependsOnTargets="ValidateLauncherChannel">
+    <MakeDir Directories="$(IntDir)" />
+    <WriteLinesToFile File="$(IntDir)ChannelIdentity.g.h" Overwrite="true" WriteOnlyWhenDifferent="true"
+      Lines="#pragma once;#define JLL_PREFIX L&quot;$(LauncherIdentityPrefix)&quot;;#define JLL_CHANNEL L&quot;$(LauncherChannel)&quot;;#define JLL_EXE L&quot;$(LauncherExeStem).exe&quot;;#define JLL_OVERRIDE L&quot;$(LauncherDataOverride)&quot;" />
+  </Target>
   <Target Name="ValidateLauncherPlatform" BeforeTargets="PrepareForBuild"
           Condition="'$(MSBuildProjectExtension)' == '.csproj'">
     <Error Condition="'$(PlatformTarget)' != 'x64'" Text="JumpList Launcher supports only x64 builds." />
   </Target>
   <!-- Even a standalone dotnet build refreshes the native helper before copying it.
        The combined script can skip this duplicate step after a successful native build. -->
-  <Target Name="BuildNativeHelper" BeforeTargets="PrepareForBuild" DependsOnTargets="ValidateLauncherPlatform"
+  <Target Name="BuildNativeHelper" BeforeTargets="PrepareForBuild" DependsOnTargets="ValidateLauncherChannel;ValidateLauncherPlatform"
           Condition="'$(MSBuildProjectName)' == 'Launcher' and '$(DesignTimeBuild)' != 'true' and '$(SkipNativeBuild)' != 'true'">
-    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)scripts\Build-Native.ps1&quot; -Configuration &quot;$(Configuration)&quot;" />
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)scripts\Build-Native.ps1&quot; -Configuration &quot;$(Configuration)&quot; -LauncherChannel &quot;$(LauncherChannel)&quot;" />
   </Target>
   <Target Name="CopyJumpCommand" AfterTargets="Build"
-          Condition="'$(MSBuildProjectExtension)' == '.csproj' and '$(DesignTimeBuild)' != 'true'">
+          Condition="'$(MSBuildProjectExtension)' == '.csproj' and '$(DesignTimeBuild)' != 'true' and '$(LauncherChannel)' != 'Dev'">
     <PropertyGroup>
-      <JumpCommandPath>$(MSBuildThisFileDirectory)artifacts\native\x64\$(Configuration)\JumpCommand.exe</JumpCommandPath>
+      <JumpCommandPath>$(MSBuildThisFileDirectory)artifacts\native\$(LauncherChannel)\x64\$(Configuration)\JumpCommand.exe</JumpCommandPath>
     </PropertyGroup>
     <Error Condition="!Exists('$(JumpCommandPath)')" Text="The matching x64 JumpCommand.exe is missing. Build the native project first." />
     <Copy SourceFiles="$(JumpCommandPath)" DestinationFolder="$(TargetDir)" />

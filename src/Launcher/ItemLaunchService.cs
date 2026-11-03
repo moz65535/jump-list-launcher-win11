@@ -222,7 +222,7 @@ public sealed class ItemLaunchService(Func<ProcessStartInfo, Process?>? start = 
         }
     }
 
-    private static bool IsUriSyntaxValid(string target)
+    internal static bool IsUriSyntaxValid(string target)
     {
         if (string.IsNullOrEmpty(target) || target.Length > SettingsValidation.MaximumTextLength ||
             target.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))) return false;

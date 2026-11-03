@@ -23,14 +23,6 @@ public:
     Handle& operator=(const Handle&) = delete;
     HANDLE get() const { return value_; }
 };
-std::wstring environment(const wchar_t* name) {
-    const auto size = GetEnvironmentVariableW(name, nullptr, 0);
-    if (size == 0) return {};
-    std::wstring value(size, L'\0');
-    if (!GetEnvironmentVariableW(name, value.data(), size)) return {};
-    value.resize(size - 1);
-    return value;
-}
 struct Timing {
     LARGE_INTEGER start{}, frequency{};
     double ready = -1, sent = -1;
@@ -47,12 +39,7 @@ struct Timing {
     }
     ~Timing() {
         try {
-            auto directory = environment(L"JUMPLIST_LAUNCHER_DATA_DIRECTORY");
-            if (directory.empty()) {
-                directory = environment(L"LOCALAPPDATA");
-                if (directory.empty()) throw std::runtime_error("LOCALAPPDATA unavailable");
-                directory += L"\\JumpListLauncher";
-            }
+            const auto directory = channel_data_directory();
             const auto logs = std::filesystem::path(directory) / L"logs";
             if (!logs.is_absolute()) throw std::runtime_error("Non-absolute log directory");
             std::filesystem::create_directories(logs);
@@ -142,7 +129,7 @@ std::wstring pipe_name() {
     DWORD session = 0;
     if (!ProcessIdToSessionId(GetCurrentProcessId(), &session))
         throw std::runtime_error("ProcessIdToSessionId");
-    return L"\\\\.\\pipe\\JumpListLauncher.v1." + std::wstring(static_cast<wchar_t*>(sid.value))
+    return L"\\\\.\\pipe\\" + channel_prefix() + L".v1." + std::wstring(static_cast<wchar_t*>(sid.value))
         + L".session-" + std::to_wstring(session);
 }
 bool pipe_owner_is_current_user(void* handle) { return owner_is_current_user(handle); }

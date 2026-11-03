@@ -20,17 +20,9 @@ public:
     Handle(const Handle&) = delete;
     Handle& operator=(const Handle&) = delete;
 };
-std::wstring env(const wchar_t* name) {
-    const auto size = GetEnvironmentVariableW(name, nullptr, 0);
-    if (!size) return {};
-    std::wstring value(size, L'\0');
-    if (!GetEnvironmentVariableW(name, value.data(), size)) return {};
-    value.resize(size - 1); return value;
-}
 void log(const std::string& text) {
     try {
-        auto directory = env(L"JUMPLIST_LAUNCHER_DATA_DIRECTORY");
-        if (directory.empty()) directory = env(L"LOCALAPPDATA") + L"\\JumpListLauncher";
+        const auto directory = channel_data_directory();
         const auto logs = std::filesystem::path(directory) / L"logs";
         if (!logs.is_absolute()) throw std::runtime_error("Invalid log directory");
         std::filesystem::create_directories(logs);
@@ -47,7 +39,7 @@ std::string guid() {
 }
 V2Names names() {
     const auto legacy = pipe_name();
-    const std::wstring prefix = L"\\\\.\\pipe\\JumpListLauncher.v1.";
+    const std::wstring prefix = L"\\\\.\\pipe\\" + channel_prefix() + L".v1.";
     const auto boundary = legacy.rfind(L".session-");
     return v2_names(legacy.substr(prefix.size(), boundary - prefix.size()), static_cast<unsigned>(std::stoul(legacy.substr(boundary + 9))));
 }
@@ -209,7 +201,7 @@ HANDLE start_launcher() {
     if (reinterpret_cast<const TOKEN_ELEVATION*>(elevated.data())->TokenIsElevated) throw std::runtime_error("AccessDenied: elevated recovery is not supported");
     std::wstring module(32768, L'\0'); const auto length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
     if (!length || length >= module.size()) throw std::runtime_error("Module path unavailable"); module.resize(length);
-    const auto target = std::filesystem::path(module).parent_path() / L"Launcher.exe";
+    const auto target = std::filesystem::path(module).parent_path() / JLL_EXE;
     if (!std::filesystem::is_regular_file(target)) { log("LauncherMissing"); return nullptr; }
     auto line = L"\"" + target.wstring() + L"\" --background";
     STARTUPINFOW startup{}; startup.cb = sizeof(startup);

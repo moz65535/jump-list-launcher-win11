@@ -164,7 +164,7 @@ public sealed class GroupManagementTests
     }
 
     [Fact]
-    public void SampleBridgeKeepsM2TasksAndDefersChangedExecutionOptions()
+    public void SampleBridgeKeepsM2TasksAndRoutesChangedExecutionOptions()
     {
         var settings = M2Settings.Create();
         var adapter = new M2JumpTasksAdapter(new SampleJumpTasks(IpcIntegrationTests.Helper));
@@ -174,7 +174,10 @@ public sealed class GroupManagementTests
             ? i with { Name = "名前変更" } : i).ToArray() };
         Assert.Equal("名前変更", adapter.Create(settings, M2Settings.FirstGroupId)[0].Title);
         settings = settings with { Items = settings.Items.Select(i => i with { RunAsAdministrator = true }).ToArray() };
-        Assert.Equal(2, adapter.Create(settings, M2Settings.FirstGroupId).Count);
+        var routed = adapter.Create(settings, M2Settings.FirstGroupId);
+        Assert.Equal(4, routed.Count);
+        Assert.Equal("--run-item " + M2Settings.ItemIds[0].ToString(AppIdentity.IsDev ? "N" : "D"), routed[0].Arguments);
+        Assert.Equal(IpcIntegrationTests.Helper, routed[0].ApplicationPath);
     }
 
     [Fact]

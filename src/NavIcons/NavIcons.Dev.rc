@@ -1,0 +1,3 @@
+// Same mapping as Stable. No executable code or COM registration.
+101 ICON "../../assets/branding/navigation/nav-dev-prev.ico"
+102 ICON "../../assets/branding/navigation/nav-dev-next.ico"

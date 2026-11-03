@@ -1,0 +1,67 @@
+# アイテム管理 UI（2026-10-23）
+
+開始時点: master / 745376bacc4c79f62d9f02c597e033143b894e85。既存の未コミット・未追跡ファイルを保持し、その内容を開始時点として今回分だけ変更した。commit / push は実施していない。
+
+## 操作と保存
+
+3ペインとMicrosoft純正Fluentを維持。中央で追加・選択・削除、右で編集する。一覧に名前・既存の共通アイコン・種類・公開状態を表示する。実ファイルのアイコン抽出や選択ダイアログは追加しない。
+
+名前、説明、種類、起動対象、有効状態、管理者実行、引数、作業ディレクトリ、ウィンドウ状態、ShortcutMode、元リンク、IconMode・パス・リソース番号を設定できる。種類に無関係な欄は無効化する。
+
+右ペインは共有設定Draft内の入力バッファ。選択変更、下書きへの反映、上部の保存で検証して共有Draftに取り込む。通常の選択変更では確認ダイアログを出さない。不正な入力は選択変更・保存を止め、入力を保持する。種類変更だけで旧設定を消さない。「使わない起動設定を解除」の明示操作で不要な起動設定を解除できる。アイコン・説明・ID・所属・順序を自動初期化しない。
+
+上部の「保存」は入力バッファも取り込み、既存GroupEditor → JumpListService.SaveEdits → JsonSettingsStoreの経路でグループとアイテムを一括保存する。既存スキーマv1を維持する。保存失敗はDraftを保持する。永続化成功後だけJumpList変換を行う。保存後のShell失敗は保存失敗と区別する。
+
+上部の「変更を戻す」は未保存のグループ変更・追加・編集・削除・入力バッファをすべて破棄する。右の「この項目を戻す」は現在の入力バッファだけを共有Draftの状態に戻す。下書きに反映済みの全変更を戻すには上部を使う。未保存入力も既存の終了確認対象に含める。
+
+削除は対象名を表示して確認する。保存前の既存アイテム削除は全体キャンセルで復元できる。追加は新規Guid、所属は選択グループ、Orderは既存AddItemで末尾に採番する。編集・削除で他項目を並べ直さない。空グループと削除後の選択を処理する。閲覧選択ではActiveGroupIdを変えない。
+
+## TargetType
+
+| 種類 | 入力と制約 |
+|---|---|
+| Executable | 絶対.exeパス。引数・絶対作業ディレクトリ・起動状態・管理者実行 |
+| Shortcut | 絶対.lnkパス。Reference。管理者実行は実行側の既存制約に従う |
+| InternetShortcut | 絶対.urlパス |
+| Uri | 実行側と共通の絶対URI構文検証。スキームを独自制限しない |
+| Folder | 絶対フォルダーパス |
+| KnownFolder | 空でないGUID、D/B形式。実解決は起動時 |
+| ShellItem | 既存ShellParsingNameの検証を使用 |
+
+ファイル・フォルダーの存在は保存条件にしない。非Executableでは引数・作業ディレクトリ・起動状態上書きを認めない。Importは既存実行側が未対応のため、変更時に理由を表示して保持し、暗黙にReferenceへ変換しない。未変更のImport項目は他項目・グループの保存でそのまま保持する。
+
+## JumpListとの整合
+
+既存M2変換は4個のサンプルのみ掲載していたため、新規項目と実行設定を変更した項目は既存Nativeの `--run-item GUID` に変換する。変更していないサンプルの直接起動を維持する。公開無効・無効グループの項目を掲載しない。アイコン設定と表示名・説明を変換に反映する。Native/IPCのソースや契約は変更しない。
+
+AppIdentity、チャンネル定義、Shell有効判定は変更しない。未登録Devとtest scopeでは既存AppのShell無効化が適用される。テストダブルによる変換確認は実ShellのPASSではない。
+
+## 検証結果
+
+- Dev Debug / Release: scripts/Build.ps1、いずれも警告0・エラー0。
+- Dev Release: scripts/Test-Channel.ps1 -NoBuild、managed 228件、Native 38件、すべてPASS。
+- 追加したItemEditorTestsは38ケース。7種類の追加・編集・保存・再読込・削除、ID一意性、所属/Order/既存フィールド保持、型変更、入力エラー、保存失敗/例外、グループ混在キャンセル、最新ActiveGroupId維持、JumpTask変換を検証。
+- 実画面: test scope d18ac685ad2c43c99ef71aee0acd596a のDevだけで実施。追加、空入力エラー、保存、選択、グループ閲覧、編集の取消と保存、削除確認、削除の取消と保存、追加後の再起動保持、削除後の再起動で非復活、ライト/ダーク、最大化、正常終了を確認。
+- 実画面で7種類すべての入力操作や、終了確認の全分岐、保存失敗ダイアログ、最小サイズ・高DPIの網羅確認までは実施していない。型別保持と失敗時データ保持はUnit Testで確認。
+- Stableの実設定を読み書きせず、配布物・Shell登録・ピン・実JumpListを変更していない。Stable/Dev識別と設定/IPC/Mutex隔離は既存ChannelTestsで確認。
+- P2b-A source、Test.ps1、Job/Mock検証、実Shell試験、発行・インストールは実施していない。
+
+## 今回の変更ファイル
+
+- src/Launcher/MainWindow.xaml
+- src/Launcher/MainWindow.xaml.cs
+- src/Launcher/ItemEditDraft.cs
+- src/Launcher/ItemEditorControl.xaml
+- src/Launcher/M2Settings.cs
+- scripts/Test-Channel.ps1
+- tests/Launcher.Tests/ItemEditorTests.cs
+- tests/Launcher.Tests/GroupManagementTests.cs
+- docs/ui-item-management.md
+
+既存のGroupController、GroupEditor、JumpListServiceのアイテムAPIと保存処理を再利用し、これらの開始時点のソースには今回の変更を加えていない。
+
+## 差分と残課題
+
+review.diffは実indexと独立した一時indexで開始時点・完了時点をtree化し、その間の差分を生成する。既存のFluent・グループ管理・チャンネル・P2b-Aの差分を含めない。git diff --checkと、開始treeを入れた別indexへのgit apply --cached --check / apply後のtree一致を検証する。内容は表示・読解せず、サイズのみ報告する。
+
+実Shellのピン分離、表示、Next/Previous、登録解除後のStable保護は未確認。別途明示承認された環境で確認する。並べ替え、グループ間移動、アイコン選択改善は追加していない。

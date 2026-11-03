@@ -13,7 +13,7 @@ namespace Launcher.Tests;
 public sealed class IpcV2IntegrationTests
 {
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr handle);
-    private static string Data() => Path.Combine(IpcIntegrationTests.Root, "artifacts", "test-data", "v2-" + Guid.NewGuid().ToString("N"));
+    private static string Data() => IpcIntegrationTests.ChannelData(Path.Combine(IpcIntegrationTests.Root, "artifacts", "test-data", "v2-" + Guid.NewGuid().ToString("N")));
     private static NamedPipeClientStream Client(string name) => new(".", name, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
     private static async Task<JsonDocument> Exchange(string name, object request)
     {
@@ -157,9 +157,9 @@ public sealed class IpcV2IntegrationTests
     }
     private static Process Start(string directory, bool background)
     {
-        var exe = Path.Combine(AppContext.BaseDirectory, "Launcher.exe");
+        var exe = Path.Combine(AppContext.BaseDirectory, AppIdentity.ExecutableName);
         var start = new ProcessStartInfo(exe) { UseShellExecute = false };
-        start.Environment[AppDataPaths.OverrideVariable] = directory;
+        start.Environment[AppDataPaths.OverrideVariable] = IpcIntegrationTests.DataOverride(directory);
         if (background) start.ArgumentList.Add("--background");
         return Process.Start(start)!;
     }
@@ -365,7 +365,7 @@ public sealed class IpcV2IntegrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RealWpfSingleInstanceLeavesExistingWindowAndSettingsUntouched(bool background)
+    public async Task RealWpfSingleInstanceActivatesExistingWindowAndLeavesSettingsUntouched(bool background)
     {
         var data = Data();
         using var first = Start(data, background);
@@ -380,7 +380,8 @@ public sealed class IpcV2IntegrationTests
                 Assert.Equal(0, second.ExitCode);
                 Assert.False(File.Exists(Path.Combine(data, "logs", $"ipc-{second.Id}.log")));
             }
-            Assert.Equal(background, IsIconic(first.MainWindowHandle));
+            Assert.False(IsIconic(first.MainWindowHandle));
+            Assert.Contains("Instance activated", ReadLog(Path.Combine(data, "logs", $"ipc-{first.Id}.log")));
             Assert.Equal(settings, File.ReadAllBytes(Path.Combine(data, "settings.json")));
             Assert.Equal(0, await IpcIntegrationTests.InvokeHelper("--next", data, useV2: true));
         }
@@ -530,9 +531,9 @@ public sealed class IpcV2IntegrationTests
     {
         var data = Data(); Directory.CreateDirectory(data);
         var helper = Path.Combine(data, "JumpCommand.exe"); File.Copy(IpcIntegrationTests.Helper, helper);
-        File.WriteAllText(Path.Combine(data, "Launcher.exe"), "not an executable");
+        File.WriteAllText(Path.Combine(data, AppIdentity.ExecutableName), "not an executable");
         var start = new ProcessStartInfo(helper) { UseShellExecute = false, ArgumentList = { "--next" } };
-        start.Environment[AppDataPaths.OverrideVariable] = data;
+        start.Environment[AppDataPaths.OverrideVariable] = IpcIntegrationTests.DataOverride(data);
         using var process = Process.Start(start)!;
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
         Assert.Equal(3, process.ExitCode);
@@ -545,7 +546,7 @@ public sealed class IpcV2IntegrationTests
     {
         var data = Data();
         var start = new ProcessStartInfo(IpcIntegrationTests.Helper) { UseShellExecute = false, ArgumentList = { "--run-item", id } };
-        start.Environment[AppDataPaths.OverrideVariable] = data;
+        start.Environment[AppDataPaths.OverrideVariable] = IpcIntegrationTests.DataOverride(data);
         using var process = Process.Start(start)!;
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(2, process.ExitCode);
@@ -572,7 +573,7 @@ public sealed class IpcV2IntegrationTests
         var data = Data();
         var start = new ProcessStartInfo(IpcIntegrationTests.Helper)
         { UseShellExecute = false, ArgumentList = { "--run-item", M2Settings.ItemIds[0].ToString("D") } };
-        start.Environment[AppDataPaths.OverrideVariable] = data;
+        start.Environment[AppDataPaths.OverrideVariable] = IpcIntegrationTests.DataOverride(data);
         using var process = Process.Start(start)!;
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
         Assert.Equal(5, process.ExitCode);
@@ -619,7 +620,7 @@ public sealed class IpcV2IntegrationTests
         var data = Data(); Directory.CreateDirectory(data);
         var helper = Path.Combine(data, "JumpCommand.exe"); File.Copy(IpcIntegrationTests.Helper, helper);
         var start = new ProcessStartInfo(helper) { UseShellExecute = false, ArgumentList = { "--next" } };
-        start.Environment[AppDataPaths.OverrideVariable] = data;
+        start.Environment[AppDataPaths.OverrideVariable] = IpcIntegrationTests.DataOverride(data);
         using var process = Process.Start(start)!;
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
         Assert.Equal(3, process.ExitCode);

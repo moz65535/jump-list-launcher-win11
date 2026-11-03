@@ -1,0 +1,3 @@
+// Distinct native resource IDs; enumeration order is verified after building.
+101 ICON "../../assets/branding/navigation/nav-stable-prev.ico"
+102 ICON "../../assets/branding/navigation/nav-stable-next.ico"

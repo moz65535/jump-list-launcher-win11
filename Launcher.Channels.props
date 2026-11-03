@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup>
+    <LauncherChannel Condition="'$(LauncherChannel)' == ''">Dev</LauncherChannel>
+    <LauncherIdentityPrefix Condition="'$(LauncherChannel)' == 'Stable'">JumpListLauncher</LauncherIdentityPrefix>
+    <LauncherIdentityPrefix Condition="'$(LauncherChannel)' == 'Dev'">JumpListLauncher.Dev</LauncherIdentityPrefix>
+    <LauncherDisplayName Condition="'$(LauncherChannel)' == 'Stable'">JumpList Launcher</LauncherDisplayName>
+    <LauncherDisplayName Condition="'$(LauncherChannel)' == 'Dev'">JumpList Launcher Dev</LauncherDisplayName>
+    <LauncherAppId Condition="'$(LauncherChannel)' == 'Stable'">JumpListLauncher.Win11</LauncherAppId>
+    <LauncherAppId Condition="'$(LauncherChannel)' == 'Dev'">JumpListLauncher.Win11.Dev</LauncherAppId>
+    <LauncherDataOverride Condition="'$(LauncherChannel)' == 'Stable'">JUMPLIST_LAUNCHER_DATA_DIRECTORY</LauncherDataOverride>
+    <LauncherDataOverride Condition="'$(LauncherChannel)' == 'Dev'">JUMPLIST_LAUNCHER_DEV_DATA_DIRECTORY</LauncherDataOverride>
+    <LauncherExeStem>$(LauncherIdentityPrefix)</LauncherExeStem>
+  </PropertyGroup>
+</Project>

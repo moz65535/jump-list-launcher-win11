@@ -31,7 +31,7 @@ int main() {
     runner.add("Guid.EmptyRejected", [] { return !canonical_guid(L"00000000-0000-0000-0000-000000000000"); }, "zero GUID rejected");
     runner.add("Guid.PathRejected", [] { return !canonical_guid(L"C:\\bad.exe"); }, "path rejected as GUID");
     runner.add("Guid.BracedRejected", [] { return !canonical_guid(L"{cc47e407-19c7-40a7-a599-4cf7c66a4400}"); }, "braced GUID rejected");
-    runner.add("IpcV2.PipeName", [] { return v2_names(L"S-1-5-21-1", 12).pipe == L"\\\\.\\pipe\\JumpListLauncher.S-1-5-21-1.12.v2"; }, "pipe name equals fixed test scope");
+    runner.add("IpcV2.PipeName", [] { return v2_names(L"S-1-5-21-1", 12).pipe == L"\\\\.\\pipe\\" + channel_prefix() + L".S-1-5-21-1.12.v2"; }, "pipe name equals fixed test scope");
     runner.add("IpcV2.DistinctMutexNames", [] { const auto endpoint = v2_names(L"S-1-5-21-1", 12); return endpoint.instance != endpoint.gate; }, "instance and startup mutex names differ");
     runner.add("IpcV2.Frame64KiBRoundTrip", [] { return frame_length(frame_header(65536)) == 65536; }, "64KiB length round trip");
     runner.add("IpcV2.BigEndianLength", [] { return frame_header(258)[8] == 1 && frame_header(258)[9] == 2; }, "length 258 encoded as big endian 1,2");

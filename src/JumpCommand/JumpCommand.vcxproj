@@ -19,8 +19,8 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
-    <OutDir>$(MSBuildThisFileDirectory)..\..\artifacts\native\x64\$(Configuration)\</OutDir>
-    <IntDir>$(MSBuildThisFileDirectory)..\..\artifacts\obj\$(ProjectName)\x64\$(Configuration)\</IntDir>
+    <OutDir>$(MSBuildThisFileDirectory)..\..\artifacts\native\$(LauncherChannel)\x64\$(Configuration)\</OutDir>
+    <IntDir>$(MSBuildThisFileDirectory)..\..\artifacts\obj\$(LauncherChannel)\$(ProjectName)\$(Configuration)\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>

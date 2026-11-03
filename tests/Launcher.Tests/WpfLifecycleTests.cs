@@ -25,16 +25,16 @@ public class WpfLifecycleTests
     [Fact]
     public async Task RealWpfMigratesLegacySelectionAndRestartsFromNewSettingsWithoutDualWrites()
     {
-        var data = Path.Combine(IpcIntegrationTests.Root, "artifacts", "test-data", Guid.NewGuid().ToString("N"));
+        var data = IpcIntegrationTests.ChannelData(Path.Combine(IpcIntegrationTests.Root, "artifacts", "test-data", Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(data);
         var legacy = Path.Combine(data, "state.json");
         File.WriteAllText(legacy, "{\"group\":1}");
-        var executable = Path.Combine(IpcIntegrationTests.Root, "src", "Launcher", "bin",
-            IpcIntegrationTests.Configuration, "net10.0-windows", "Launcher.exe");
+        var executable = Path.Combine(IpcIntegrationTests.Root, "artifacts", "bin", AppIdentity.Channel, "Launcher",
+            IpcIntegrationTests.Configuration, "net10.0-windows", AppIdentity.ExecutableName);
         async Task Run(int expected, bool change)
         {
             var start = new ProcessStartInfo(executable) { UseShellExecute = false };
-            start.Environment[AppDataPaths.OverrideVariable] = data;
+            start.Environment[AppDataPaths.OverrideVariable] = IpcIntegrationTests.DataOverride(data);
             using var process = Process.Start(start)!;
             string ReadLog()
             {
@@ -52,7 +52,7 @@ public class WpfLifecycleTests
                     Assert.False(process.HasExited);
                     return process.MainWindowHandle != IntPtr.Zero && ReadLog().Contains($"JumpList initialized: group {expected}");
                 });
-                Assert.Contains("accepted=4, rejected=0", ReadLog());
+                Assert.Contains(AppIdentity.IsDev ? "Shell registration disabled" : "accepted=4, rejected=0", ReadLog());
                 if (change) Assert.Equal(0, await IpcIntegrationTests.InvokeHelper("--next", data));
                 Assert.True(process.CloseMainWindow());
                 await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
@@ -78,13 +78,13 @@ public class WpfLifecycleTests
     [InlineData("{\"schemaVersion\":99}", "UnsupportedVersion")]
     public async Task RealWpfReportsBadSettingsAndExitsWithoutResettingThem(string json, string status)
     {
-        var data = Path.Combine(IpcIntegrationTests.Root, "artifacts", "test-data", Guid.NewGuid().ToString("N"));
+        var data = IpcIntegrationTests.ChannelData(Path.Combine(IpcIntegrationTests.Root, "artifacts", "test-data", Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(data);
         var settings = Path.Combine(data, "settings.json");
         File.WriteAllText(settings, json);
-        var start = new ProcessStartInfo(Path.Combine(IpcIntegrationTests.Root, "src", "Launcher", "bin",
-            IpcIntegrationTests.Configuration, "net10.0-windows", "Launcher.exe")) { UseShellExecute = false };
-        start.Environment[AppDataPaths.OverrideVariable] = data;
+        var start = new ProcessStartInfo(Path.Combine(IpcIntegrationTests.Root, "artifacts", "bin", AppIdentity.Channel, "Launcher",
+            IpcIntegrationTests.Configuration, "net10.0-windows", AppIdentity.ExecutableName)) { UseShellExecute = false };
+        start.Environment[AppDataPaths.OverrideVariable] = IpcIntegrationTests.DataOverride(data);
         using var process = Process.Start(start)!;
         try
         {
@@ -103,14 +103,14 @@ public class WpfLifecycleTests
     [Fact]
     public async Task RealWpfReceivesWhileMinimizedAndClosesDuringPendingRead()
     {
-        var output = Path.Combine(IpcIntegrationTests.Root, "src", "Launcher", "bin",
+        var output = Path.Combine(IpcIntegrationTests.Root, "artifacts", "bin", AppIdentity.Channel, "Launcher",
             IpcIntegrationTests.Configuration, "net10.0-windows");
-        var data = Path.Combine(IpcIntegrationTests.Root, "artifacts", "test-data", Guid.NewGuid().ToString("N"));
-        var start = new ProcessStartInfo(Path.Combine(output, "Launcher.exe"))
+        var data = IpcIntegrationTests.ChannelData(Path.Combine(IpcIntegrationTests.Root, "artifacts", "test-data", Guid.NewGuid().ToString("N")));
+        var start = new ProcessStartInfo(Path.Combine(output, AppIdentity.ExecutableName))
         {
             UseShellExecute = false
         };
-        start.Environment[AppDataPaths.OverrideVariable] = data;
+        start.Environment[AppDataPaths.OverrideVariable] = IpcIntegrationTests.DataOverride(data);
         using var process = Process.Start(start)!;
         var log = Path.Combine(data, "logs", $"ipc-{process.Id}.log");
         string ReadLog()

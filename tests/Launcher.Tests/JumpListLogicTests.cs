@@ -28,12 +28,12 @@ public class JumpListLogicTests
             Assert.Null(task.CustomCategory);
         }
         Assert.Equal("前のグループ", tasks[2].Title);
-        Assert.Equal("--prev", tasks[2].Arguments);
+        Assert.Equal(AppIdentity.IsDev ? "p" : "--prev", tasks[2].Arguments);
         Assert.Equal("次のグループ", tasks[3].Title);
-        Assert.Equal("--next", tasks[3].Arguments);
+        Assert.Equal(AppIdentity.IsDev ? "n" : "--next", tasks[3].Arguments);
         foreach (var task in tasks.Skip(2))
         {
-            Assert.Equal(IpcIntegrationTests.Helper, task.ApplicationPath);
+            Assert.Equal(AppIdentity.IsDev ? Path.Combine(AppContext.BaseDirectory, "JumpNavAsm.exe") : IpcIntegrationTests.Helper, task.ApplicationPath);
             Assert.Equal(Path.GetDirectoryName(IpcIntegrationTests.Helper), task.WorkingDirectory);
         }
     }

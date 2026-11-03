@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Remove="DevNavigationReceiverTests.cs;DevRunItemReceiverTests.cs;DevRunItemEndToEndTests.cs;DevNavWarmupTests.cs;DevDirectPhaseATests.cs" Condition="'$(LauncherChannel)' != 'Dev'" />
     <Using Include="Xunit" />
   </ItemGroup>
 
@@ -25,7 +26,7 @@
 
   <Target Name="CopyLaunchProbe" AfterTargets="Build">
     <ItemGroup>
-      <LaunchProbeFiles Include="../LaunchProbe/bin/$(Configuration)/net10.0-windows/LaunchProbe.exe;../LaunchProbe/bin/$(Configuration)/net10.0-windows/LaunchProbe.dll;../LaunchProbe/bin/$(Configuration)/net10.0-windows/LaunchProbe.deps.json;../LaunchProbe/bin/$(Configuration)/net10.0-windows/LaunchProbe.runtimeconfig.json" />
+      <LaunchProbeFiles Include="../../artifacts/bin/$(LauncherChannel)/LaunchProbe/$(Configuration)/net10.0-windows/LaunchProbe.exe;../../artifacts/bin/$(LauncherChannel)/LaunchProbe/$(Configuration)/net10.0-windows/LaunchProbe.dll;../../artifacts/bin/$(LauncherChannel)/LaunchProbe/$(Configuration)/net10.0-windows/LaunchProbe.deps.json;../../artifacts/bin/$(LauncherChannel)/LaunchProbe/$(Configuration)/net10.0-windows/LaunchProbe.runtimeconfig.json" />
     </ItemGroup>
     <Copy SourceFiles="@(LaunchProbeFiles)" DestinationFolder="$(TargetDir)LaunchProbe" />
   </Target>

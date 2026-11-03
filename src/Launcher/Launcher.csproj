@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -6,6 +6,24 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <RootNamespace>Launcher</RootNamespace>
+    <AssemblyName>$(LauncherExeStem)</AssemblyName>
+    <DefineConstants Condition="'$(LauncherChannel)' == 'Dev'">$(DefineConstants);JLL_DEV_NAV_ASM</DefineConstants>
+    <ApplicationIcon Condition="'$(LauncherChannel)' == 'Stable'">../../assets/branding/final/icon-stable.ico</ApplicationIcon>
+    <ApplicationIcon Condition="'$(LauncherChannel)' == 'Dev'">../../assets/branding/final/icon-dev.ico</ApplicationIcon>
+    <PublishDir>$(MSBuildThisFileDirectory)../../artifacts/$(LauncherChannel)/$(Configuration)/publish/</PublishDir>
   </PropertyGroup>
 
+  <ItemGroup>
+    <AssemblyMetadata Include="LauncherChannel" Value="$(LauncherChannel)" />
+    <AssemblyMetadata Include="LauncherPrefix" Value="$(LauncherIdentityPrefix)" />
+    <AssemblyMetadata Include="LauncherDisplayName" Value="$(LauncherDisplayName)" />
+    <AssemblyMetadata Include="LauncherAppId" Value="$(LauncherAppId)" />
+    <AssemblyMetadata Include="LauncherDataOverride" Value="$(LauncherDataOverride)" />
+    <Compile Remove="DevNavigationReceiver.cs;DevMessageTarget.cs;AppSessionIdentity.cs;DevNavWarmup.cs;DevDirectCommand.cs;DevTaskTargets.cs" Condition="'$(LauncherChannel)' != 'Dev'" />
+    <Content Include="../../artifacts/native/Dev/x64/$(Configuration)/JumpRunAsm.exe" Link="JumpRunAsm.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(LauncherChannel)' == 'Dev'" />
+    <Content Include="../../artifacts/native/Dev/x64/$(Configuration)/JumpNavAsm.exe" Link="JumpNavAsm.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(LauncherChannel)' == 'Dev'" />
+    <Content Include="../../artifacts/native/$(LauncherChannel)/x64/$(Configuration)/JumpCommand.exe" Link="JumpCommand.exe" CopyToPublishDirectory="PreserveNewest" Condition="'$(LauncherChannel)' != 'Dev'" />
+    <Content Include="../../artifacts/native/$(LauncherChannel)/x64/$(Configuration)/JumpListLauncher.NavIcons.$(LauncherChannel).dll" Link="JumpListLauncher.NavIcons.$(LauncherChannel).dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
