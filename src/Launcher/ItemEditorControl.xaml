@@ -19,6 +19,11 @@
   <Label Content="起動対象（_P）" Target="{Binding ElementName=TargetBox}" Padding="0"/>
   <TextBlock Text="{Binding TargetHint}" FontSize="12" TextWrapping="Wrap" Opacity="0.7"/>
   <TextBox x:Name="TargetBox" Text="{Binding Target, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" AutomationProperties.Name="起動対象"/>
+  <WrapPanel Margin="0,0,0,6">
+   <Button Content="ファイル参照…" Click="BrowseFile_Click" Padding="8" Margin="0,0,6,4"/>
+   <Button Content="フォルダー参照…" Click="BrowseFolder_Click" Padding="8" Margin="0,0,0,4"/>
+  </WrapPanel>
+  <TextBlock x:Name="SelectionStatus" TextWrapping="Wrap" AutomationProperties.Name="参照結果"/>
   <TextBlock Text="{Binding TargetError}" TextWrapping="Wrap"/>
   <TextBlock Text="説明"/>
   <TextBox Text="{Binding Description, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" AutomationProperties.Name="説明"/>

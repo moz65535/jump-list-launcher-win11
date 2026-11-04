@@ -17,6 +17,20 @@ public sealed class ItemEditDraft : INotifyPropertyChanged, IDataErrorInfo
     { original = Value = item; IsNew = isNew; indexText = item.Icon.ResourceIndex.ToString(CultureInfo.InvariantCulture); }
     public static ItemEditDraft Create(Guid groupId, int order) => new(new LauncherItem
     { Id = Guid.NewGuid(), GroupId = groupId, Order = order, Name = "", TargetType = TargetType.Executable, Target = "" }, true);
+    // Explicit selection only; typing in Target never changes Name or TargetType.
+    public void SelectTarget(ItemTargetSelection selection) => Set(Value with
+    { Name = IsNew ? selection.Name : Name, TargetType = selection.TargetType, Target = selection.Target });
+
+    // A cancelled dialog returns null and leaves the entire field buffer untouched.
+    public bool TrySelectTarget(string? path, out string error)
+    {
+        error = "";
+        if (path is null) return false;
+        if (!ItemTargetSelection.TryCreate([path], out var selection, out error)) return false;
+        SelectTarget(selection!);
+        return true;
+    }
+
     public bool HasChanges => IsNew || Value != original || indexText != original.Icon.ResourceIndex.ToString(CultureInfo.InvariantCulture);
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler? Changed;

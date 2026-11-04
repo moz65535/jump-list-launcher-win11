@@ -1,4 +1,6 @@
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -170,13 +172,66 @@ public partial class MainWindow : Window
         }
     }
 
-    private void AddItem_Click(object sender, RoutedEventArgs e)
+    private void AddItem_Click(object sender, RoutedEventArgs e) => BeginAddItem();
+
+    private bool BeginAddItem(ItemTargetSelection? selection = null)
     {
-        if (!AcceptItem()) return;
-        SetItemDraft(ItemEditDraft.Create(selectedGroupId, 0)); // Controller assigns the tail order.
+        if (!AcceptItem()) return false;
+        var candidate = ItemEditDraft.Create(selectedGroupId, 0); // Controller assigns the tail order.
+        if (selection is not null) candidate.SelectTarget(selection);
+        SetItemDraft(candidate);
         UpdateDetails();
         ItemEditor.FocusName();
-        StatusText.Text = "新しいアイテムを入力してください。上部の「保存」で確定します。";
+        StatusText.Text = "新しいアイテムの候補を入力しました。下書きに反映後、上部の「保存」で確定します。";
+        return true;
+    }
+
+    private static bool TryReadDrop(IDataObject data, out string[] paths, out string error)
+    {
+        paths = [];
+        error = "ファイルまたはフォルダーをExplorerからドロップしてください。URLや仮想ファイルは未対応です。";
+        try
+        {
+            if (!data.GetDataPresent(DataFormats.FileDrop, false) || data.GetData(DataFormats.FileDrop, false) is not string[] files)
+                return false;
+            if (files.Length != 1)
+            {
+                error = files.Length > 1 ? "複数ファイルの一括登録は未対応です。" : error;
+                return false;
+            }
+            paths = files;
+            return true;
+        }
+        catch (Exception exception) when (exception is ExternalException or IOException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or NotSupportedException or SecurityException)
+        {
+            error = "ドロップされた対象を取得できません。入力内容を保持しています。";
+            return false;
+        }
+    }
+
+    private void Items_PreviewDragOver(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        // Probe the filesystem only on Drop, rather than on every pointer movement.
+        var supported = TryReadDrop(e.Data, out _, out var error);
+        e.Effects = supported && (e.AllowedEffects & DragDropEffects.Copy) != 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        if (!supported) StatusText.Text = error;
+    }
+
+    private void Items_PreviewDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        e.Effects = DragDropEffects.None;
+        if ((e.AllowedEffects & DragDropEffects.Copy) == 0) return;
+        if (!TryReadDrop(e.Data, out var paths, out var error)
+            || !ItemTargetSelection.TryCreate(paths, out var selection, out error))
+        {
+            StatusText.Text = error;
+            return;
+        }
+        // Validate the dropped target before accepting any pending input. No changes on rejection.
+        if (BeginAddItem(selection)) e.Effects = DragDropEffects.Copy;
     }
 
     private void ApplyItem_Click(object? sender, EventArgs e)

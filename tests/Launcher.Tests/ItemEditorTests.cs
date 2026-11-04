@@ -407,6 +407,197 @@ public sealed class ItemEditorTests : IDisposable
         Assert.False(editor.HasChanges);
     }
 
+    [Theory]
+    [InlineData("日本語 アプリ.EXE", TargetType.Executable, "日本語 アプリ")]
+    [InlineData("ゲーム リンク.LnK", TargetType.Shortcut, "ゲーム リンク")]
+    [InlineData("サイト 案内.uRL", TargetType.InternetShortcut, "サイト 案内")]
+    [InlineData("日本語 フォルダー.exe", TargetType.Folder, "日本語 フォルダー.exe")]
+    public void SelectedTargetUsesMetadataAndNewCandidateKeepsIdentity(string name, TargetType type, string expectedName)
+    {
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, name);
+        if (type == TargetType.Folder) Directory.CreateDirectory(path);
+        else File.WriteAllText(path, "not an executable, shortcut or URL; must never be interpreted");
+        // Holding the file exclusively proves the classifier does not open the contents.
+        using var held = type == TargetType.Folder ? null : new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var draft = ItemEditDraft.Create(M2Settings.SecondGroupId, 0);
+        var original = draft.Value;
+        Assert.True(draft.TrySelectTarget(path, out var error), error);
+        Assert.Equal(original with { Name = expectedName, TargetType = type, Target = path }, draft.Value);
+        Assert.Equal(ShortcutMode.Reference, draft.ShortcutMode);
+        Assert.Null(draft.SourceShortcutPath);
+        Assert.True(draft.TryAccept(out _), draft.ErrorSummary);
+    }
+
+    [Theory]
+    [InlineData(".bat")]
+    [InlineData(".cmd")]
+    [InlineData(".ps1")]
+    [InlineData(".txt")]
+    [InlineData(".dll")]
+    public void UnsupportedAndMultipleSelectionsRejectEverythingWithoutChangingInput(string extension)
+    {
+        Directory.CreateDirectory(directory);
+        var rejected = Path.Combine(directory, "未対応" + extension);
+        File.WriteAllText(rejected, "keep");
+        var allowed = Path.Combine(directory, "allowed.exe");
+        File.WriteAllText(allowed, "keep");
+        var draft = new ItemEditDraft(Item()) { Name = "編集中の入力", ResourceIndexText = "invalid" };
+        var before = draft.Value;
+        Assert.False(draft.TrySelectTarget(rejected, out var error));
+        Assert.Contains("未対応", error);
+        Assert.False(ItemTargetSelection.TryCreate([allowed, rejected], out var selection, out error));
+        Assert.Null(selection);
+        Assert.Contains("複数", error);
+        Assert.Equal(before, draft.Value);
+        Assert.Equal("invalid", draft.ResourceIndexText);
+        Assert.True(File.Exists(rejected));
+        Assert.True(File.Exists(allowed));
+    }
+
+    [Theory]
+    [InlineData("relative.exe")]
+    [InlineData("https://example.com/app.exe")]
+    [InlineData("shell:Downloads")]
+    [InlineData("C:\\bad\u0000name.exe")]
+    [InlineData("C:\\bad\\*.exe")]
+    [InlineData("C:\\bad\\app.exe:stream")]
+    public void MalformedOrNonFilesystemPathsAreRejected(string path)
+    {
+        Assert.False(ItemTargetSelection.TryCreate([path], out var selection, out var error));
+        Assert.Null(selection);
+        Assert.NotEmpty(error);
+    }
+
+    [Fact]
+    public void BrowseCancellationMissingTargetAndManualTypingPreserveExistingOptions()
+    {
+        Directory.CreateDirectory(directory);
+        var target = Path.Combine(directory, "新しい リンク.lnk");
+        File.WriteAllText(target, "not a shortcut");
+        var original = Item() with { Arguments = "--keep", WorkingDirectory = @"C:\keep", WindowState = LaunchWindowState.Maximized,
+            RunAsAdministrator = true, SourceShortcutPath = @"C:\keep.lnk", ShortcutMode = ShortcutMode.Import };
+        var draft = new ItemEditDraft(original) { ResourceIndexText = "invalid" };
+        var notifications = 0;
+        draft.Changed += (_, _) => notifications++;
+        Assert.False(draft.TrySelectTarget(null, out var error)); // Dialog Cancel result.
+        Assert.Empty(error);
+        Assert.False(draft.TrySelectTarget(Path.Combine(directory, "missing.exe"), out error));
+        Assert.NotEmpty(error);
+        Assert.Equal(0, notifications);
+        Assert.Same(original, draft.Value);
+        Assert.Equal("invalid", draft.ResourceIndexText);
+        Assert.True(draft.TrySelectTarget(target, out error), error);
+        Assert.Equal(original with { Target = target, TargetType = TargetType.Shortcut }, draft.Value);
+        Assert.Equal("invalid", draft.ResourceIndexText);
+        Assert.False(draft.TryAccept(out _)); // Options are preserved, even when the new type cannot use them.
+        draft.ResourceIndexText = "-7";
+        draft.ClearUnusedOptions();
+        Assert.True(draft.TryAccept(out _), draft.ErrorSummary);
+        draft.Target = "https://example.com/typing";
+        Assert.Equal(original.Name, draft.Name);
+        Assert.Equal(TargetType.Shortcut, draft.TargetType); // No inference while typing.
+    }
+
+    [Fact]
+    public void SelectedCandidateSharesReorderSaveCancelAndJumpTaskProjection()
+    {
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "新規 リンク.lnk");
+        File.WriteAllText(path, "not a shortcut");
+        var live = new GroupController(ReorderSettings());
+        var before = live.Settings;
+        var editor = new GroupEditor(live);
+        editor.Rename(M2Settings.FirstGroupId, "変更済みグループ");
+        Assert.True(editor.MoveItem(Ordered(before)[0].Id, 1));
+        var reordered = Ordered(editor.Draft.Settings).Select(i => i.Id).ToArray();
+        var candidate = ItemEditDraft.Create(M2Settings.FirstGroupId, 0); // Browsed group differs from active group.
+        Assert.True(candidate.TrySelectTarget(path, out var error), error);
+        candidate.Name = "入力し直した名前";
+        candidate.RunAsAdministrator = true;
+        Assert.True(candidate.TryAccept(out var added), candidate.ErrorSummary);
+        editor.AddItem(added);
+        Assert.Equal(3, editor.Draft.FindItem(added.Id).Order);
+        Assert.Equal(reordered, Ordered(editor.Draft.Settings).Take(3).Select(i => i.Id));
+        Assert.Equal(before.Items.Where(i => i.GroupId == M2Settings.SecondGroupId),
+            editor.Draft.Settings.Items.Where(i => i.GroupId == M2Settings.SecondGroupId));
+        Assert.Same(before, live.Settings);
+        Assert.False(File.Exists(Store.FilePath));
+        var applies = 0;
+        var service = new JumpListService(live, Tasks(), Store, _ => applies++, _ => { });
+        Assert.True(editor.Save(service).Saved);
+        Assert.Equal(1, applies);
+        var saved = Store.Load().Settings!;
+        Assert.Equal(M2Settings.SecondGroupId, saved.ActiveGroupId);
+        Assert.Equal(path, saved.Items.Single(i => i.Id == added.Id).Target);
+        var tasks = Tasks().Create(saved, M2Settings.FirstGroupId);
+        var task = Assert.Single(tasks, t => t.Title == candidate.Name);
+        Assert.Contains(added.Id.ToString(AppIdentity.IsDev ? "N" : "D"), task.Arguments, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(Tasks().Create(before, M2Settings.FirstGroupId).TakeLast(2).Select(t => t.Arguments), tasks.TakeLast(2).Select(t => t.Arguments));
+        var discarded = ItemEditDraft.Create(M2Settings.FirstGroupId, 0);
+        Assert.True(discarded.TrySelectTarget(path, out _));
+        Assert.True(discarded.TryAccept(out var next));
+        editor.AddItem(next);
+        editor.Cancel();
+        Assert.Equal(Json(saved), Json(editor.Draft.Settings));
+        Assert.DoesNotContain(editor.Draft.Settings.Items, i => i.Id == next.Id);
+        Assert.Equal(1, applies);
+    }
+
+    [Fact]
+    public void NewCandidateRejectsInvalidPendingInputAndPreservesAcceptedEdits()
+    {
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "追加.exe");
+        File.WriteAllText(path, "not executable");
+        Assert.True(ItemTargetSelection.TryCreate([path], out var selection, out _));
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            MainWindow? window = null;
+            try
+            {
+                var live = new GroupController();
+                var before = live.Settings;
+                var applies = 0;
+                window = new(live, new(live, Tasks(), Store, _ => applies++, _ => { }));
+                const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                object? Field(string name) => typeof(MainWindow).GetField(name, flags)!.GetValue(window);
+                object? Call(string name, params object?[] args) => typeof(MainWindow).GetMethod(name, flags)!.Invoke(window, args);
+                var editor = (GroupEditor)Field("editor")!;
+                var pending = (ItemEditDraft)Field("itemDraft")!;
+                pending.Name = "";
+                var unchanged = editor.Draft.Settings;
+                Assert.False((bool)Call("BeginAddItem", selection)!);
+                Assert.Same(pending, Field("itemDraft"));
+                Assert.Same(unchanged, editor.Draft.Settings);
+                pending.Name = "保持した編集";
+                editor.Rename(live.ActiveGroupId, "保持したグループ名");
+                Assert.True(editor.MoveItem(before.Items[0].Id, 1));
+                // Refresh the existing buffer after reordering, exactly as the reorder UI does.
+                Call("SetItemDraft", new ItemEditDraft(editor.Draft.FindItem(pending.Value.Id)) { Name = pending.Name });
+                Assert.True((bool)Call("BeginAddItem", selection)!);
+                var candidate = (ItemEditDraft)Field("itemDraft")!;
+                Assert.True(candidate.IsNew);
+                Assert.Equal(path, candidate.Target);
+                Assert.Equal(live.ActiveGroupId, candidate.Value.GroupId);
+                Assert.DoesNotContain(editor.Draft.Settings.Items, i => i.Id == candidate.Value.Id);
+                Assert.Equal("保持した編集", editor.Draft.FindItem(pending.Value.Id).Name);
+                Assert.Equal(1, editor.Draft.FindItem(pending.Value.Id).Order);
+                Assert.Equal("保持したグループ名", editor.Draft.Settings.Groups.Single(g => g.Id == live.ActiveGroupId).Name);
+                Assert.Same(before, live.Settings);
+                Assert.Equal(0, applies);
+                Assert.False(File.Exists(Store.FilePath));
+            }
+            catch (Exception exception) { failure = exception; }
+            finally { window?.Close(); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "In-memory WPF candidate test timed out.");
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
