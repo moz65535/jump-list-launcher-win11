@@ -35,19 +35,25 @@
     <TextBlock x:Name="BrowsedGroupText" TextTrimming="CharacterEllipsis" FontSize="22" FontWeight="SemiBold" Margin="4,8,0,6"/>
     <StackPanel Grid.Row="1" Margin="4,0,0,12">
      <TextBlock x:Name="CountText" Opacity="0.65" Margin="0,0,0,8"/>
-     <WrapPanel><Button Content="アイテム追加（_I）" Click="AddItem_Click" Padding="8" Margin="0,0,6,4"/>
+     <WrapPanel><Button x:Name="AddItemButton" Content="アイテム追加（_I）" Click="AddItem_Click" AllowDrop="True" PreviewDragOver="Items_PreviewDragOver" PreviewDrop="Items_PreviewDrop" Padding="8" Margin="0,0,6,4"/>
       <Button x:Name="DeleteItemButton" Content="削除（_D）" Click="DeleteItem_Click" Padding="8" Margin="0,0,6,4"/>
       <Button x:Name="MoveItemUpButton" Content="上へ移動" Click="MoveItemUp_Click" IsEnabled="False" Padding="8" Margin="0,0,6,4"/>
       <Button x:Name="MoveItemDownButton" Content="下へ移動" Click="MoveItemDown_Click" IsEnabled="False" Padding="8" Margin="0,0,0,4"/></WrapPanel>
     </StackPanel>
-    <Grid Grid.Row="2" Background="Transparent" AllowDrop="True" PreviewDragOver="Items_PreviewDragOver" PreviewDrop="Items_PreviewDrop">
+    <Grid x:Name="ItemsDropArea" Grid.Row="2" Background="Transparent" AllowDrop="True" PreviewDragOver="Items_PreviewDragOver" PreviewDrop="Items_PreviewDrop">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
      <TextBlock Text="EXE・.lnk・.url・フォルダーをここへドロップ（1件ずつ）" TextWrapping="Wrap" FontSize="12" Opacity="0.7" Margin="4,0,4,8"/>
      <TextBlock Grid.Row="1" Panel.ZIndex="1" IsHitTestVisible="False" x:Name="EmptyItemsText" TextWrapping="Wrap" Margin="16,24" Opacity="0.7"/>
      <ListBox Grid.Row="1" ScrollViewer.HorizontalScrollBarVisibility="Disabled" x:Name="ItemList" SelectedValuePath="Id" SelectionChanged="ItemList_SelectionChanged" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch">
-      <ListBox.ItemTemplate><DataTemplate><Grid Margin="8,12"><Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <ListBox.ItemTemplate><DataTemplate><Grid Margin="8,12">
+       <Grid.Style><Style TargetType="Grid"><Style.Triggers><DataTrigger Binding="{Binding IsNewItem}" Value="True"><Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}"/></DataTrigger></Style.Triggers></Style></Grid.Style>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
        <Border Width="32" Height="32" CornerRadius="8" Background="#243B82F6" VerticalAlignment="Center"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE8A5;" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18"/></Border>
-       <StackPanel Grid.Column="1"><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding TargetTypeText}" Opacity="0.65" FontSize="12" Margin="0,5,0,0"/><TextBlock Text="{Binding EnabledText}" FontSize="12" Opacity="0.7" Margin="0,4,0,0"/></StackPanel>
+       <StackPanel Grid.Column="1">
+        <TextBlock Text="{Binding EditState}" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4">
+         <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding IsNewItem}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+        </TextBlock>
+        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding TargetTypeText}" Opacity="0.65" FontSize="12" Margin="0,5,0,0"/><TextBlock Text="{Binding EnabledText}" FontSize="12" Opacity="0.7" Margin="0,4,0,0"/></StackPanel>
       </Grid></DataTemplate></ListBox.ItemTemplate>
      </ListBox>
     </Grid>

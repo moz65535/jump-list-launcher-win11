@@ -227,6 +227,30 @@ public sealed class SettingsOverviewTests
         Assert.Equal(Id(3), view.SelectedGroupId);
     }
 
+    [Fact]
+    public void CandidateOverlayIsGroupScopedDeduplicatedAndNeverChangesSettings()
+    {
+        var controller = Controller();
+        var before = controller.Settings;
+        var saved = before.Items.Select(i => i.Id).ToHashSet();
+        var candidate = ItemEditDraft.Create(Id(1), 0);
+        var view = SettingsOverview.Create(controller, Id(1), candidate, saved);
+        Assert.Equal(candidate.Value.Id, view.Items[0].Id);
+        Assert.Equal("新規アイテム（名前未入力）", view.Items[0].Name);
+        Assert.Equal("新規・編集中", view.Items[0].EditState);
+        Assert.DoesNotContain(SettingsOverview.Create(controller, Id(2), candidate, saved).Items, r => r.Id == candidate.Value.Id);
+        Assert.Same(before, controller.Settings);
+        candidate.Name = "追加候補"; candidate.Target = @"C:\not-installed\candidate.exe";
+        Assert.True(candidate.TryAccept(out var item));
+        controller.AddItem(item);
+        view = SettingsOverview.Create(controller, Id(1), candidate, saved);
+        Assert.Equal("新規・未保存", Assert.Single(view.Items, r => r.Id == item.Id).EditState);
+        Assert.Equal(view.Items.Count, view.Items.Select(i => i.Id).Distinct().Count());
+        saved.Add(item.Id); // Simulate successful persistence, even if the subsequent Shell update fails.
+        Assert.Equal("", Assert.Single(SettingsOverview.Create(controller, Id(1), null, saved).Items, r => r.Id == item.Id).EditState);
+        Assert.Equal(before.ActiveGroupId, controller.ActiveGroupId);
+    }
+
     private sealed class MemoryStore : ISettingsStore
     {
         public int Saves { get; private set; }

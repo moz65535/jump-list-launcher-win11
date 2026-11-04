@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     private bool rebuildingOverview;
     private bool dark = true;
     private ItemEditDraft? itemDraft;
+    private OverviewItemRow? candidateRow;
     private bool HasChanges => editor.HasChanges || itemDraft?.HasChanges == true;
 
 #if JLL_DEV_NAV_ASM
@@ -77,7 +78,9 @@ public partial class MainWindow : Window
 
     private void RefreshOverview()
     {
-        var overview = SettingsOverview.Create(editor.Draft, selectedGroupId);
+        var overview = SettingsOverview.Create(editor.Draft, selectedGroupId, itemDraft,
+            groups.Settings.Items.Select(i => i.Id).ToHashSet());
+        candidateRow = itemDraft?.IsNew == true ? overview.Items.SingleOrDefault(i => i.Id == itemDraft.Value.Id) : null;
         selectedGroupId = overview.SelectedGroupId;
         selectedItemId = overview.Items.Any(i => i.Id == selectedItemId)
             ? selectedItemId : overview.Items.FirstOrDefault()?.Id;
@@ -139,7 +142,11 @@ public partial class MainWindow : Window
         UpdateDirtyState();
     }
 
-    private void ItemChanged(object? sender, EventArgs e) => UpdateDirtyState();
+    private void ItemChanged(object? sender, EventArgs e)
+    {
+        if (itemDraft?.IsNew == true) candidateRow?.UpdateCandidate(itemDraft);
+        UpdateDirtyState();
+    }
     private void UpdateDirtyState()
     {
         DirtyText.Text = HasChanges ? "● 未保存の変更があります" : "保存済み";
@@ -179,8 +186,10 @@ public partial class MainWindow : Window
         if (!AcceptItem()) return false;
         var candidate = ItemEditDraft.Create(selectedGroupId, 0); // Controller assigns the tail order.
         if (selection is not null) candidate.SelectTarget(selection);
+        selectedItemId = candidate.Value.Id;
         SetItemDraft(candidate);
-        UpdateDetails();
+        RefreshOverview();
+        if (ItemList.SelectedItem is not null) ItemList.ScrollIntoView(ItemList.SelectedItem);
         ItemEditor.FocusName();
         StatusText.Text = "新しいアイテムの候補を入力しました。下書きに反映後、上部の「保存」で確定します。";
         return true;
@@ -210,11 +219,16 @@ public partial class MainWindow : Window
         }
     }
 
+    private static bool TrySelectDrop(IDataObject data, out ItemTargetSelection? selection, out string error)
+    {
+        selection = null;
+        return TryReadDrop(data, out var paths, out error) && ItemTargetSelection.TryCreate(paths, out selection, out error);
+    }
+
     private void Items_PreviewDragOver(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        // Probe the filesystem only on Drop, rather than on every pointer movement.
-        var supported = TryReadDrop(e.Data, out _, out var error);
+        var supported = TrySelectDrop(e.Data, out _, out var error);
         e.Effects = supported && (e.AllowedEffects & DragDropEffects.Copy) != 0 ? DragDropEffects.Copy : DragDropEffects.None;
         if (!supported) StatusText.Text = error;
     }
@@ -224,8 +238,7 @@ public partial class MainWindow : Window
         e.Handled = true;
         e.Effects = DragDropEffects.None;
         if ((e.AllowedEffects & DragDropEffects.Copy) == 0) return;
-        if (!TryReadDrop(e.Data, out var paths, out var error)
-            || !ItemTargetSelection.TryCreate(paths, out var selection, out error))
+        if (!TrySelectDrop(e.Data, out var selection, out var error))
         {
             StatusText.Text = error;
             return;

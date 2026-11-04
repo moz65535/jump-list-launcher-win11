@@ -598,6 +598,228 @@ public sealed class ItemEditorTests : IDisposable
         if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
+    // Routed WPF events below are synthetic and the windows are never shown.
+    // They verify UI state ownership without using the operational app or Shell.
+    private sealed class ItemUi : IDisposable
+    {
+        private const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        public GroupController Live { get; }
+        public MainWindow Window { get; }
+        public GroupEditor Editor => (GroupEditor)Field("editor")!;
+        public ItemEditDraft? Buffer => (ItemEditDraft?)Field("itemDraft");
+        public System.Windows.Controls.ListBox List => Control<System.Windows.Controls.ListBox>("ItemList");
+        public OverviewItemRow[] Rows => List.Items.Cast<OverviewItemRow>().ToArray();
+        public readonly UiStore Store = new();
+        public bool FailShell;
+        public int Applies;
+        public ItemUi(bool empty)
+        {
+            var settings = M2Settings.Create();
+            Live = new(empty ? settings with { Items = [] } : settings);
+            Window = new(Live, new(Live, Tasks(), Store, _ => { Applies++; if (FailShell) throw new IOException("fake Shell failure"); }, _ => { }));
+        }
+        private object? Field(string name) => typeof(MainWindow).GetField(name, Flags)!.GetValue(Window);
+        public T Control<T>(string name) => (T)Window.FindName(name);
+        public object? Call(string name, params object?[] arguments) => typeof(MainWindow).GetMethod(name, Flags)!.Invoke(Window, arguments);
+        public void Click(string name) => Control<System.Windows.Controls.Button>(name).RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        public void Cancel() => Call("Cancel_Click", null, new System.Windows.RoutedEventArgs());
+        public void Revert() => Call("RevertItem_Click", null, EventArgs.Empty);
+        public void Apply() => Call("ApplyItem_Click", null, EventArgs.Empty);
+        public System.Windows.DragEventArgs Drag(System.Windows.UIElement target, bool drop, params string[] paths)
+        {
+            var args = (System.Windows.DragEventArgs)Activator.CreateInstance(typeof(System.Windows.DragEventArgs), Flags,
+                null, [new System.Windows.DataObject(System.Windows.DataFormats.FileDrop, paths), System.Windows.DragDropKeyStates.LeftMouseButton,
+                    System.Windows.DragDropEffects.Copy, target, new System.Windows.Point()], null)!;
+            args.RoutedEvent = drop ? System.Windows.DragDrop.PreviewDropEvent : System.Windows.DragDrop.PreviewDragOverEvent;
+            target.RaiseEvent(args);
+            return args;
+        }
+        public void Dispose() => Window.Close();
+    }
+    private sealed class UiStore : ISettingsStore
+    {
+        public bool Fail;
+        public LauncherSettings? Saved;
+        public SettingsLoadResult Load() => new(SettingsLoadStatus.Missing, null, []);
+        public SettingsSaveResult Save(LauncherSettings settings)
+        {
+            if (Fail) return new(false, [new("$", "Injected", "private fake save failure")]);
+            Saved = settings;
+            return new(true, []);
+        }
+    }
+    private static void WithItemUi(Action<ItemUi> test, bool empty = false)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { using var ui = new ItemUi(empty); test(ui); }
+            catch (Exception exception) { failure = exception; }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "In-memory item UI test timed out.");
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void ButtonAndListDropsUseOneHandlerAndCandidateNameUpdatesWithoutRebuilding()
+    {
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "候補.exe");
+        var unsupported = Path.Combine(directory, "拒否.txt");
+        File.WriteAllText(path, "not executable");
+        File.WriteAllText(unsupported, "not supported");
+        WithItemUi(ui =>
+        {
+            var add = ui.Control<System.Windows.Controls.Button>("AddItemButton");
+            Assert.True(add.AllowDrop);
+            Assert.True(ui.Control<System.Windows.Controls.Grid>("ItemsDropArea").AllowDrop);
+            Assert.False(ui.Control<System.Windows.Controls.Button>("DeleteItemButton").AllowDrop);
+            var clicks = 0;
+            add.Click += (_, _) => clicks++;
+            foreach (var target in new System.Windows.UIElement[] { add, ui.List })
+            {
+                var before = ui.Editor.Draft.Settings;
+                Assert.Equal(System.Windows.DragDropEffects.Copy, ui.Drag(target, false, path).Effects);
+                var drop = ui.Drag(target, true, path);
+                Assert.True(drop.Handled);
+                Assert.Equal(System.Windows.DragDropEffects.Copy, drop.Effects);
+                var candidate = ui.Buffer!;
+                var row = ui.Rows[0];
+                Assert.True(candidate.IsNew);
+                Assert.Equal(candidate.Value.Id, ui.List.SelectedValue);
+                Assert.Equal(candidate.Value.Id, row.Id);
+                Assert.Equal("新規・編集中", row.EditState);
+                Assert.Equal(path, candidate.Target);
+                Assert.Equal("候補", row.Name);
+                Assert.Same(before, ui.Editor.Draft.Settings); // No duplicate handler acceptance or eager registration.
+                var source = ui.List.ItemsSource;
+                var context = ui.Control<ItemEditorControl>("ItemEditor").DataContext;
+                var notifications = 0;
+                row.PropertyChanged += (_, _) => notifications++;
+                candidate.Name = "ゲームランチャー";
+                Assert.Equal("ゲームランチャー", row.Name);
+                Assert.Same(row, ui.List.SelectedItem);
+                Assert.Same(source, ui.List.ItemsSource);
+                Assert.Same(context, ui.Control<ItemEditorControl>("ItemEditor").DataContext);
+                Assert.True(notifications > 0);
+                Assert.False(ui.Control<System.Windows.Controls.Button>("MoveItemUpButton").IsEnabled);
+                Assert.False(ui.Control<System.Windows.Controls.Button>("MoveItemDownButton").IsEnabled);
+                foreach (var paths in new[] { new[] { path, path }, new[] { unsupported } })
+                {
+                    Assert.Equal(System.Windows.DragDropEffects.None, ui.Drag(target, false, paths).Effects);
+                    Assert.Equal(System.Windows.DragDropEffects.None, ui.Drag(target, true, paths).Effects);
+                    Assert.Same(candidate, ui.Buffer);
+                    Assert.Same(before, ui.Editor.Draft.Settings);
+                }
+                ui.Cancel();
+            }
+            Assert.Equal(0, clicks); // Drop never invokes the ordinary Click path.
+            ui.Click("AddItemButton");
+            Assert.Equal(1, clicks);
+            Assert.Equal("", ui.Buffer!.Name);
+            Assert.Equal("新規アイテム（名前未入力）", ui.Rows[0].Name);
+            Assert.Equal(ui.Buffer.Value.Id, ui.List.SelectedValue);
+            Assert.Equal(0, ui.Applies);
+        });
+    }
+
+    [Fact]
+    public void CandidateSelectionApplyReorderAndCancelsKeepDistinctUnsavedRows()
+    {
+        WithItemUi(ui =>
+        {
+            var live = ui.Live.Settings;
+            var existing = live.Items[0].Id;
+            var other = live.Items.Where(i => i.GroupId != live.ActiveGroupId).ToArray();
+            ui.Editor.Rename(live.ActiveGroupId, "保持するグループ変更");
+            ui.Click("AddItemButton");
+            var first = ui.Buffer!;
+            var firstId = first.Value.Id;
+            ui.List.SelectedValue = existing; // Blank candidate is invalid: restore its selected row and buffer.
+            Assert.Same(first, ui.Buffer);
+            Assert.Equal(firstId, ui.List.SelectedValue);
+            Assert.Equal("新規・編集中", ui.Rows[0].EditState);
+            Assert.DoesNotContain(ui.Editor.Draft.Settings.Items, i => i.Id == firstId);
+            first.Name = "1件目"; first.Target = @"C:\safe\first.exe";
+            ui.List.SelectedValue = existing;
+            Assert.Equal(existing, ui.Buffer!.Value.Id);
+            Assert.Equal("新規・未保存", Assert.Single(ui.Rows, r => r.Id == firstId).EditState);
+            ui.Click("AddItemButton");
+            var second = ui.Buffer!;
+            var secondId = second.Value.Id;
+            Assert.NotEqual(firstId, secondId);
+            Assert.Equal("新規・未保存", Assert.Single(ui.Rows, r => r.Id == firstId).EditState);
+            Assert.Equal("新規・編集中", ui.Rows[0].EditState);
+            second.Name = "2件目"; second.Target = @"C:\safe\second.exe";
+            ui.Apply();
+            Assert.Equal(secondId, ui.List.SelectedValue);
+            Assert.Equal(2, ui.Rows.Count(r => r.EditState == "新規・未保存"));
+            Assert.Equal(ui.Rows.Length, ui.Rows.Select(r => r.Id).Distinct().Count());
+            Assert.DoesNotContain(ui.Rows, r => r.EditState == "新規・編集中");
+            Assert.True(ui.Control<System.Windows.Controls.Button>("MoveItemUpButton").IsEnabled);
+            ui.Call("MoveItem", -1);
+            Assert.Equal(secondId, ui.List.SelectedValue);
+            Assert.Equal(2, ui.Rows.Count(r => r.EditState == "新規・未保存"));
+            ui.Click("AddItemButton");
+            var discarded = ui.Buffer!.Value.Id;
+            ui.Revert();
+            Assert.DoesNotContain(ui.Rows, r => r.Id == discarded);
+            Assert.Equal(2, ui.Rows.Count(r => r.EditState == "新規・未保存"));
+            Assert.Equal("保持するグループ変更", ui.Editor.Draft.Settings.Groups.Single(g => g.Id == live.ActiveGroupId).Name);
+            Assert.Equal(other, ui.Editor.Draft.Settings.Items.Where(i => i.GroupId != live.ActiveGroupId));
+            Assert.Same(live, ui.Live.Settings);
+            Assert.Equal(live.ActiveGroupId, ui.Editor.Draft.ActiveGroupId);
+            ui.Cancel();
+            Assert.DoesNotContain(ui.Rows, r => r.IsNewItem);
+            Assert.DoesNotContain(ui.Editor.Draft.Settings.Items, i => i.Id == firstId || i.Id == secondId);
+            Assert.Equal(Json(live), Json(ui.Editor.Draft.Settings));
+            Assert.Equal(0, ui.Applies);
+        });
+    }
+
+    [Fact]
+    public void EmptyGroupCandidateSurvivesFailedSaveAndSavedShellFailureClearsNewLabel()
+    {
+        WithItemUi(ui =>
+        {
+            Assert.Empty(ui.Rows);
+            ui.Click("AddItemButton");
+            Assert.Single(ui.Rows);
+            Assert.Equal(ui.Buffer!.Value.Id, ui.List.SelectedValue);
+            ui.Revert();
+            Assert.Empty(ui.Rows);
+            Assert.Null(ui.Buffer);
+            ui.Click("AddItemButton");
+            var id = ui.Buffer!.Value.Id;
+            ui.Buffer.Name = "保存候補"; ui.Buffer.Target = @"C:\safe\candidate.exe";
+            ui.Store.Fail = true;
+            Assert.False((bool)ui.Call("SaveDraft")!);
+            Assert.Equal("新規・未保存", Assert.Single(ui.Rows).EditState);
+            Assert.Equal(id, ui.List.SelectedValue);
+            Assert.Equal("保存候補", ui.Buffer!.Name);
+            Assert.Empty(ui.Live.Settings.Items);
+            Assert.Null(ui.Store.Saved);
+            Assert.Equal(0, ui.Applies);
+            ui.Store.Fail = false;
+            ui.FailShell = true;
+            Assert.True((bool)ui.Call("SaveDraft")!);
+            var row = Assert.Single(ui.Rows);
+            Assert.Equal(id, row.Id);
+            Assert.Equal(id, ui.List.SelectedValue);
+            Assert.Equal("", row.EditState);
+            Assert.False(row.IsNewItem);
+            Assert.Equal(id, Assert.Single(ui.Store.Saved!.Items).Id);
+            Assert.Equal(1, ui.Applies);
+            Assert.Contains("保存済み", ui.Control<System.Windows.Controls.TextBlock>("StatusText").Text);
+            ui.Click("AddItemButton");
+            ui.Cancel();
+            Assert.Equal(id, Assert.Single(ui.Rows).Id);
+            Assert.DoesNotContain(ui.Rows, r => r.IsNewItem);
+        }, empty: true);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
