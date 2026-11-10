@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
+    <Compile Include="..\..\scripts\LauncherShortcut.cs" Link="Deployment\LauncherShortcut.cs" />
+    <ProjectReference Include="..\..\..\windows-shell-core-public-candidate\src\ShellInterop.Core\ShellInterop.Core.csproj" />
+    <ProjectReference Include="..\..\..\windows-shell-core-public-candidate\src\ShellInterop.JumpList\ShellInterop.JumpList.csproj" />
+    <EmbeddedResource Include="VmGate.local.json" LogicalName="Launcher.Avalonia.VmGate.local.json"
+                      WithCulture="false" Condition="Exists('VmGate.local.json')" />
+  </ItemGroup>
+</Project>

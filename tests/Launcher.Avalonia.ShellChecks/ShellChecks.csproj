@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\Launcher.Avalonia\Settings.cs" Link="Settings.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\RunItemService.cs" Link="RunItemService.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\ItemLauncher.cs" Link="ItemLauncher.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\ShellUpdates.cs" Link="ShellUpdates.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\AutoShellSync.cs" Link="AutoShellSync.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\ItemOrder.cs" Link="ItemOrder.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\ShellSession.cs" Link="ShellSession.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\VmGate.cs" Link="VmGate.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\ShortcutCheck.cs" Link="ShortcutCheck.cs" />
+    <Compile Include="..\..\scripts\LauncherShortcut.cs" Link="LauncherShortcut.cs" />
+    <ProjectReference Include="..\..\..\windows-shell-core-public-candidate\src\ShellInterop.Core\ShellInterop.Core.csproj" /><ProjectReference Include="..\..\..\windows-shell-core-public-candidate\src\ShellInterop.JumpList\ShellInterop.JumpList.csproj" />
+  </ItemGroup>
+</Project>

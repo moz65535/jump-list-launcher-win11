@@ -1,0 +1,342 @@
+using System.Text.Json;
+using Launcher.AvaloniaApp;
+using ShellInterop.Core.JumpLists;
+
+internal static class CategoryChecks
+{
+    internal static async Task Run(string root)
+    {
+        var normal = new Fixture(root, "category");
+        var initial = normal.Store.LoadExisting();
+        Require(initial.Groups[0].Name == "Renamed" && initial.Groups[0].CategoryDisplayName == "Category",
+            "independent category title");
+
+        var shell = normal.Open((definition, attempt) =>
+        {
+            Require(definition.Category?.Name == "Category" && definition.Tasks.Count == 3, "category and navigation");
+            Require(JumpListValidator.Validate(definition).Count == 0, "invalid category definition");
+            var tracking = definition.RemovedDestinationTracking!;
+            Require(tracking.MatchOnly.Any(m => m.Key == Key(normal.Hidden) && m.Arguments == Args(normal.Hidden) &&
+                m.ApplicationPath == Environment.ProcessPath && m.PathPolicy == JumpDestinationPathPolicy.RequirePathMatch),
+                "hidden group exact match");
+            Require(tracking.MatchOnly.Any(m => m.Key == Key(normal.Excluded)) &&
+                tracking.ExcludedDestinationKeys.Contains(Key(normal.Excluded)), "already excluded tracking");
+            var destinations = definition.Category!.Destinations;
+            var fallback = definition.Category.TasksFallback!;
+            Require(destinations.Select(d => d.Key).SequenceEqual(fallback.Select(e => e!.Key)) &&
+                destinations.All(d => d.Link.Arguments == "--run-item " + d.Key && d.PathPolicy == JumpDestinationPathPolicy.RequirePathMatch),
+                "fallback identities");
+            if (attempt == 1)
+            {
+                Require(destinations.Single().Key == Key(normal.Active), "selected group only");
+                return Pending(normal.Active, normal.Hidden);
+            }
+            Require(normal.Saved(normal.Active) == JumpListItemVisibility.Excluded &&
+                normal.Saved(normal.Hidden) == JumpListItemVisibility.Excluded, "retry before durable save");
+            Require(tracking.MatchOnly.Count == 3 && tracking.ExcludedDestinationKeys.Count == 3 &&
+                destinations.Count == 0 && fallback.Count == 0, "retry resurrected a removal");
+            return Applied(JumpListDisplayMode.CategoryEmpty);
+        });
+        var sync = new AutoShellSync(shell.UpdateAsync, () => { });
+        sync.SelectionChanged(normal.Group);
+        Require(normal.Attempts == 0, "auto-sync off applied");
+        Require(await sync.ManualUpdateAsync(normal.Group) && sync.State == AutoShellSync.SyncState.Off &&
+            normal.Attempts == 2 && !File.Exists(normal.Journal), "Pending did not resolve and commit");
+        Require(RunItemService.Resolve(normal.Store.LoadExisting(), normal.Active.Id).Target == normal.Active.Target,
+            "exclusion changed RunItem");
+
+        normal.Settings.DisplayMode = LauncherDisplayMode.Tasks;
+        normal.Store.Save(normal.Settings);
+        Require(normal.Store.LoadExisting().RemovedDestinationTrackingEnabled, "Tasks lost tracking opt-in");
+        shell = normal.Open((definition, _) =>
+        {
+            Require(definition.Category is null && definition.Tasks.Count == 3 &&
+                definition.RemovedDestinationTracking?.MatchOnly.Count == 3, "tracked Tasks resurrected an item");
+            return Applied(JumpListDisplayMode.TasksOnly);
+        });
+        Require(await shell.UpdateAsync(normal.Group), "tracked Tasks failed");
+
+        var fallbackFixture = new Fixture(root, "fallback");
+        shell = fallbackFixture.Open((definition, attempt) =>
+        {
+            Require(definition.Category?.Destinations.Single().Key == Key(fallbackFixture.Active) &&
+                definition.Category.TasksFallback?.Single()?.Key == Key(fallbackFixture.Active) &&
+                definition.Tasks.Count == 3, "fallback duplicated Tasks or included excluded item");
+            return attempt == 1
+                ? Applied(JumpListDisplayMode.TasksFallback, JumpListFallbackReason.PrivacyAccessDenied)
+                : Applied(JumpListDisplayMode.CategoryAndTasks);
+        });
+        Require(await shell.UpdateAsync(fallbackFixture.Group) && shell.EffectiveDisplayMode == JumpListDisplayMode.TasksFallback &&
+            shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied && shell.LastApplyResult?.VisuallyConfirmed == false, "fallback result");
+        Require(await shell.UpdateAsync(fallbackFixture.Group) && shell.EffectiveDisplayMode == JumpListDisplayMode.CategoryAndTasks &&
+            shell.FallbackReason == JumpListFallbackReason.None, "category not retried");
+
+        fallbackFixture.Group.Items.Insert(0, new Item { Kind = "Separator" });
+        fallbackFixture.Store.Save(fallbackFixture.Settings);
+        shell = fallbackFixture.Open((definition, _) =>
+        {
+            Require(definition.Category is null && definition.Entries[3]!.IsSeparator &&
+                definition.Tasks[3]?.Arguments == Args(fallbackFixture.Active) &&
+                definition.RemovedDestinationTracking?.MatchOnly.Count == 3, "separator deferral lost entries or tracking");
+            return Applied(JumpListDisplayMode.TasksOnly);
+        });
+        Require(await shell.UpdateAsync(fallbackFixture.Group) && shell.CategoryDeferredForSeparators, "separator reason missing");
+
+        var saveFailure = new Fixture(root, "save-failure");
+        shell = saveFailure.Open((_, _) => Pending(saveFailure.Active));
+        using (File.Open(saveFailure.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Require(!await shell.UpdateAsync(saveFailure.Group), "save failure reported success");
+        Require(saveFailure.Attempts == 1 && saveFailure.Saved(saveFailure.Active) == JumpListItemVisibility.Visible &&
+            saveFailure.Active.JumpListVisibility == JumpListItemVisibility.Visible && !File.Exists(saveFailure.Journal),
+            "save failure retried, changed state, or marked Shell unknown");
+        using (var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(saveFailure.Directory, "last-result.json"))))
+            Require(!doc.RootElement.GetProperty("Succeeded").GetBoolean() &&
+                doc.RootElement.GetProperty("ShellState").GetInt32() == (int)JumpListShellState.Unchanged,
+                "Pending was recorded as committed or unknown");
+
+        foreach (bool unknown in new[] { false, true })
+        {
+            var capped = new Fixture(root, unknown ? "retry-unknown" : "retry-pending");
+            shell = capped.Open((_, attempt) => attempt == 1 ? Pending(capped.Active) : unknown ? CommitFailed() : Pending(capped.Hidden));
+            Require(!await shell.UpdateAsync(capped.Group) && capped.Attempts == 2 && File.Exists(capped.Journal) == unknown &&
+                capped.Saved(capped.Active) == JumpListItemVisibility.Excluded &&
+                capped.Saved(capped.Hidden) == JumpListItemVisibility.Visible, "retry limit or journal");
+        }
+
+        var timeout = new Fixture(root, "pending-shutdown");
+        shell = timeout.Open((_, _) => Pending(timeout.Active), timeoutShutdown: true);
+        Require(!await shell.UpdateAsync(timeout.Group) && timeout.Attempts == 1 && File.Exists(timeout.Journal) &&
+            timeout.Saved(timeout.Active) == JumpListItemVisibility.Visible, "Pending continued after shutdown failure");
+
+        await Restore(root, "restore", Applied(JumpListDisplayMode.CategoryAndTasks), 2, JumpListItemVisibility.Visible);
+        await Restore(root, "restore-commit-failed", CommitFailed(), 2, JumpListItemVisibility.RestorePending);
+        await Restore(root, "restore-first-failed", CommitFailed(), 1, JumpListItemVisibility.Excluded);
+        await Restore(root, "restore-save-failed", Applied(JumpListDisplayMode.CategoryAndTasks), 1, JumpListItemVisibility.Excluded);
+        await Restore(root, "restore-final-save-failed", Applied(JumpListDisplayMode.CategoryAndTasks), 2, JumpListItemVisibility.RestorePending);
+
+        await MultipleCategories(root);
+    }
+
+    private static async Task MultipleCategories(string root)
+    {
+        var fixture = new Fixture(root, "multiple");
+        var other = fixture.Settings.Groups[1];
+        var earlier = new Item { Name = "Earlier", Target = "earlier.exe", Order = -1 };
+        fixture.Group.Items.Add(earlier);
+        fixture.Group.Order = 3;
+        fixture.Settings.Groups.Add(new Group("Empty") { Order = 1 });
+        var hidden = new Item { Name = "Hidden", Target = "hidden.exe", JumpListVisibility = JumpListItemVisibility.Excluded };
+        fixture.Settings.Groups.Add(new Group("Fully excluded") { Order = 2, Items = [hidden] });
+        fixture.Settings.DisplayMode = LauncherDisplayMode.MultipleCategories;
+        fixture.Store.Save(fixture.Settings);
+        var saved = fixture.Store.LoadExisting();
+        Require(saved.DisplayMode == LauncherDisplayMode.MultipleCategories &&
+            saved.RemovedDestinationTrackingEnabled && saved.SelectedGroupId == fixture.Group.Id, "multiple settings round trip");
+
+        var definition = ShellUpdates.CreateDefinition(fixture.Group, Environment.ProcessPath!, saved);
+        Require(definition.Category is null && definition.Categories.Select(c => c?.Name).SequenceEqual(new[] { "Other", "Category" }) &&
+            definition.Categories[1]!.Destinations.Select(d => d.Key).SequenceEqual(new[] { Key(earlier), Key(fixture.Active) }),
+            "category order, item order, or empty headings");
+        Require(definition.Tasks.Select(t => t?.Arguments).SequenceEqual(new[] { "--previous", "--next", "--activate" }) &&
+            definition.Categories[0]!.TasksFallback is null &&
+            definition.Categories[1]!.TasksFallback!.Select(e => e?.Key).SequenceEqual(new[] { Key(earlier), Key(fixture.Active) }) &&
+            JumpListValidator.Validate(definition).Count == 0, "navigation and selected group keyed fallback");
+
+        var shell = fixture.Open((plan, attempt) =>
+        {
+            if (attempt == 1) return Pending(fixture.Hidden);
+            Require(fixture.Saved(fixture.Hidden) == JumpListItemVisibility.Excluded &&
+                plan.Categories.Count == 1 && plan.Categories[0]!.Name == "Category" &&
+                plan.RemovedDestinationTracking!.MatchOnly.Any(m => m.Key == Key(fixture.Hidden)) &&
+                plan.RemovedDestinationTracking.ExcludedDestinationKeys.Contains(Key(fixture.Hidden)),
+                "retry did not durably exclude the non-selected group's removal");
+            return Applied(JumpListDisplayMode.CategoryAndTasks);
+        });
+        Require(await shell.UpdateAsync(fixture.Group) && fixture.Attempts == 2, "multiple Pending did not resolve");
+
+        shell = fixture.Open((plan, attempt) =>
+        {
+            bool restored = plan.Categories.Single()!.Destinations.Any(d => d.Key == Key(fixture.Excluded));
+            Require(restored == (attempt == 2) &&
+                fixture.Saved(fixture.Excluded) == (attempt == 1 ? JumpListItemVisibility.Excluded : JumpListItemVisibility.RestorePending),
+                "multiple restore registered before durable release");
+            return Applied(JumpListDisplayMode.TasksFallback, JumpListFallbackReason.PrivacyAccessDenied);
+        });
+        var sync = new AutoShellSync(shell.UpdateAsync, () => { }, shell.SyncKey,
+            () => shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied);
+        Require(await sync.ManualUpdateAsync(fixture.Group, async () =>
+        {
+            Require(!await sync.ManualUpdateAsync(fixture.Group), "restore allowed another operation");
+            return await shell.RestoreItemAsync(fixture.Group, fixture.Excluded.Id);
+        }) && fixture.Attempts == 2 && sync.State == AutoShellSync.SyncState.Off &&
+            fixture.Saved(fixture.Excluded) == JumpListItemVisibility.Visible, "keyed fallback restore failed");
+
+        shell = fixture.Open((plan, attempt) =>
+        {
+            Require(plan.Categories.Single()!.Name == (attempt == 1 ? "Category" : "New heading"), "category name update missing");
+            return Applied(JumpListDisplayMode.CategoryAndTasks);
+        });
+        sync = new AutoShellSync(shell.UpdateAsync, () => { }, shell.SyncKey,
+            () => shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied);
+        sync.SelectionChanged(fixture.Group);
+        Require(fixture.Attempts == 0, "multiple applied while auto-sync off");
+        sync.Start(true, fixture.Group);
+        sync.SelectionChanged(other);
+        Require(fixture.Attempts == 1, "multiple reapplied on selection alone");
+        fixture.Group.CategoryDisplayName = "New heading";
+        fixture.Settings.SelectedGroupId = other.Id;
+        fixture.Store.Save(fixture.Settings);
+        sync.SelectionChanged(other);
+        Require(fixture.Attempts == 2, "non-selected category edit did not sync");
+        await sync.StopAndWaitAsync();
+
+        shell = fixture.Open((plan, attempt) =>
+        {
+            Require((plan.Categories.Single()!.TasksFallback?.Count ?? 0) == (attempt == 1 ? 3 : 0),
+                "privacy fallback ignored current selection");
+            return attempt == 1
+                ? Applied(JumpListDisplayMode.TasksFallback, JumpListFallbackReason.PrivacyAccessDenied)
+                : Applied(JumpListDisplayMode.CategoryAndTasks);
+        });
+        sync = new AutoShellSync(shell.UpdateAsync, () => { }, shell.SyncKey,
+            () => shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied);
+        sync.Start(true, fixture.Group);
+        sync.SelectionChanged(other);
+        Require(fixture.Attempts == 2, "privacy fallback did not retry categories on selection");
+        await sync.StopAndWaitAsync();
+
+        other.Items.Add(new Item { Kind = "Separator" });
+        fixture.Store.Save(fixture.Settings);
+        shell = fixture.Open((plan, _) =>
+        {
+            Require(plan.Categories.Count == 0 && plan.Tasks.Count == 6 && plan.Entries.All(e => e?.IsSeparator == false) &&
+                plan.RemovedDestinationTracking!.ExcludedDestinationKeys.Contains(Key(fixture.Hidden)),
+                "separator in a non-selected group did not defer to selected Tasks");
+            return Applied(JumpListDisplayMode.TasksOnly);
+        });
+        Require(await shell.UpdateAsync(fixture.Group) && shell.CategoryDeferredForSeparators, "multiple separator reason missing");
+        other.Items.RemoveAll(i => i.Kind == "Separator");
+
+        other.Items.AddRange(Enumerable.Range(0, 94).Select(i => new Item { Name = "Item " + i, Target = "item.exe" }));
+        fixture.Store.Save(fixture.Settings);
+        definition = ShellUpdates.CreateDefinition(fixture.Group, Environment.ProcessPath!, fixture.Settings);
+        Require(definition.Categories.Sum(c => c!.Destinations.Count) == 97 && definition.Tasks.Count == 3, "multiple cap boundary");
+        other.Items.Add(new Item { Name = "Overflow", Target = "item.exe" });
+        fixture.Store.Save(fixture.Settings);
+        shell = fixture.Open((_, _) => throw new Exception("cap failure reached publisher"));
+        Require(!await shell.UpdateAsync(fixture.Group) && fixture.Attempts == 0 &&
+            !File.Exists(fixture.Journal) && fixture.Status.Contains("97"), "cap failure was not reported before Shell");
+
+        other.Items[^1].Id = fixture.Active.Id;
+        fixture.Store.Save(fixture.Settings);
+        Require(!await shell.UpdateAsync(fixture.Group) && fixture.Attempts == 0 &&
+            fixture.Status.Contains("重複"), "duplicate destination key reached publisher");
+    }
+
+    private static async Task Restore(string root, string name, JumpListApplyResult failureOrSuccess, int expectedAttempts,
+        JumpListItemVisibility expected)
+    {
+        var fixture = new Fixture(root, name);
+        FileStream? locked = null;
+        var shell = fixture.Open((definition, attempt) =>
+        {
+            var tracking = definition.RemovedDestinationTracking!;
+            bool shown = definition.Category!.Destinations.Any(d => d.Key == Key(fixture.Excluded));
+            if (attempt == 1)
+            {
+                Require(!shown && tracking.ExcludedDestinationKeys.Contains(Key(fixture.Excluded)) &&
+                    fixture.Saved(fixture.Excluded) == JumpListItemVisibility.Excluded, "restore did not start excluded");
+                if (name == "restore-first-failed") return failureOrSuccess;
+                if (name == "restore-save-failed")
+                    locked = File.Open(fixture.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return Applied(JumpListDisplayMode.CategoryAndTasks);
+            }
+            Require(shown && !tracking.ExcludedDestinationKeys.Contains(Key(fixture.Excluded)) &&
+                fixture.Saved(fixture.Excluded) == JumpListItemVisibility.RestorePending, "restore applied before release was saved");
+            if (name == "restore-final-save-failed")
+                locked = File.Open(fixture.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return failureOrSuccess;
+        });
+        try
+        {
+            Require(await shell.RestoreItemAsync(fixture.Group, fixture.Excluded.Id) == (expected == JumpListItemVisibility.Visible),
+                "restore result");
+        }
+        finally { locked?.Dispose(); }
+        var saved = fixture.Store.LoadExisting();
+        var ordinary = ShellUpdates.CreateDefinition(saved.Groups[0], Environment.ProcessPath!, saved);
+        Require(fixture.Attempts == expectedAttempts && fixture.Saved(fixture.Excluded) == expected &&
+            fixture.Excluded.JumpListVisibility == expected && File.Exists(fixture.Journal) == !failureOrSuccess.Succeeded &&
+            ordinary.RemovedDestinationTracking!.ExcludedDestinationKeys.Contains(Key(fixture.Excluded)) ==
+                (expected != JumpListItemVisibility.Visible), "restore did not preserve durable intent on failure");
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    private static string Key(Item item) => item.Id.ToString("N");
+    private static string Args(Item item) => "--run-item " + Key(item);
+    private static JumpListApplyResult Applied(JumpListDisplayMode mode, JumpListFallbackReason reason = JumpListFallbackReason.None) =>
+        new() { Status = JumpListApplyStatus.Success, ShellState = JumpListShellState.Applied, EffectiveDisplayMode = mode, FallbackReason = reason };
+    private static JumpListApplyResult CommitFailed() =>
+        new() { Status = JumpListApplyStatus.CommitFailed, ShellState = JumpListShellState.Unknown };
+    private static JumpListApplyResult Pending(params Item[] items) => new()
+    {
+        Status = JumpListApplyStatus.RemovedDestinationsPending,
+        ShellState = JumpListShellState.Unchanged,
+        RemovedDestinations = items.Select(i => new RemovedDestination(Key(i), RemovedDestinationKind.Matched, MatchConfidence.Exact,
+            false, Environment.ProcessPath, Args(i))).ToArray()
+    };
+
+    private sealed class Fixture
+    {
+        internal readonly Item Active = new() { Name = "Active", Target = "active.exe" };
+        internal readonly Item Hidden = new() { Name = "Hidden", Target = "hidden.exe" };
+        internal readonly Item Excluded = new() { Name = "Excluded", Target = "excluded.exe", JumpListVisibility = JumpListItemVisibility.Excluded };
+        internal readonly Group Group;
+        internal readonly Settings Settings;
+        internal readonly string Directory;
+        internal string SettingsPath => Path.Combine(Directory, "settings.json");
+        internal string Journal => Path.Combine(Directory, "shell-operation.json");
+        internal readonly SettingsStore Store;
+        internal int Attempts { get; private set; }
+        internal string Status { get; private set; } = "";
+
+        internal Fixture(string root, string name)
+        {
+            Directory = Path.Combine(root, name);
+            System.IO.Directory.CreateDirectory(Directory);
+            File.WriteAllText(Path.Combine(Directory, "owner.txt"), ShellUpdates.AppId + "|" + Environment.ProcessPath);
+            Group = new("Category") { Items = [Active, Excluded] };
+            Group.Name = "Renamed";
+            Settings = new() { DisplayMode = LauncherDisplayMode.CustomCategory, SelectedGroupId = Group.Id,
+                Groups = [Group, new("Other") { Items = [Hidden] }] };
+            Store = new(SettingsPath);
+            Store.Save(Settings);
+        }
+
+        internal JumpListItemVisibility Saved(Item item) =>
+            Store.LoadExisting().Groups.SelectMany(g => g.Items).Single(i => i.Id == item.Id).JumpListVisibility;
+
+        internal ShellUpdates Open(Func<JumpListDefinition, int, JumpListApplyResult> apply, bool timeoutShutdown = false)
+        {
+            Attempts = 0;
+            var shell = new ShellUpdates(Settings, Store, text => Status = text, () => new ShellSession(Directory,
+                () => Require(VmGate.Armed && !File.Exists(Journal), "operation gate"),
+                () => new FakePublisher
+                {
+                    ApplyResult = definition =>
+                    {
+                        Require(File.Exists(Journal), "Apply without journal");
+                        return apply(definition, ++Attempts);
+                    },
+                    TimeoutShutdown = timeoutShutdown
+                },
+                () => { }));
+            Require(shell.CheckConditions(), "category gate setup");
+            return shell;
+        }
+    }
+}
