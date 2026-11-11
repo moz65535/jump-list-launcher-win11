@@ -161,8 +161,7 @@ internal sealed class ShellUpdates
         LastApplyResult = result;
         CategoryDeferredForSeparators = plan.CategoryDeferredForSeparators;
         LastCategoryCount = plan.Definition.Categories.Count;
-        MultipleCategoriesEmpty = settings.DisplayMode == LauncherDisplayMode.MultipleCategories &&
-            LastCategoryCount == 0 && !CategoryDeferredForSeparators;
+        MultipleCategoriesEmpty = settings.DisplayMode == LauncherDisplayMode.MultipleCategories && LastCategoryCount == 0;
         return result;
     }
 
@@ -236,7 +235,7 @@ internal sealed class ShellUpdates
     internal (string Content, Guid? FallbackGroup) SyncKey(Group? group)
     {
         var mode = settings.DisplayMode;
-        if (mode != LauncherDisplayMode.MultipleCategories || settings.Groups.Any(HasSeparator))
+        if (mode != LauncherDisplayMode.MultipleCategories)
             return (JsonSerializer.Serialize(new
             {
                 mode, group?.Id, group?.Name,
@@ -249,7 +248,7 @@ internal sealed class ShellUpdates
         var groups = settings.Groups.OrderBy(g => g.Order).Select(g => new
         {
             g.Id, g.CategoryDisplayName,
-            Items = g.Items.OrderBy(i => i.Order).Select(i => new { i.Id, i.Name })
+            Items = g.Items.Where(i => i.Kind != "Separator").OrderBy(i => i.Order).Select(i => new { i.Id, i.Name })
         });
         return (JsonSerializer.Serialize(new { mode, groups }), group?.Id);
     }
@@ -268,13 +267,13 @@ internal sealed class ShellUpdates
             LauncherDisplayMode.CustomCategory when group is not null => [group],
             _ => []
         };
-        bool deferCategory = categoryGroups.Any(HasSeparator);
+        bool deferCategory = mode == LauncherDisplayMode.CustomCategory && group is not null && HasSeparator(group);
 
         JumpTaskDefinition Link(string title, string arguments) =>
             new() { Title = title, ApplicationPath = executable, Arguments = arguments, IconResourcePath = executable };
         var entries = new List<JumpListEntry>
         {
-            JumpListEntry.ForTask(Link(group is not null && (!multiple || deferCategory) ? "Previous - " + group.Name : "previous", "--previous")),
+            JumpListEntry.ForTask(Link(group is not null && !multiple ? "Previous - " + group.Name : "previous", "--previous")),
             JumpListEntry.ForTask(Link("next", "--next")),
             JumpListEntry.ForTask(Link("activate", "--activate"))
         };
@@ -299,7 +298,7 @@ internal sealed class ShellUpdates
         JumpTaskDefinition ItemLink(Item item) => Link(item.Name, RunArguments(item.Id));
 
         var categories = new List<JumpCategoryDefinition>();
-        if (deferCategory || categoryGroups.Length == 0)
+        if (deferCategory || (!multiple && categoryGroups.Length == 0))
         {
             if (group is not null)
                 entries.AddRange(Shown(group).Select(i => i.Kind == "Separator"
@@ -310,6 +309,7 @@ internal sealed class ShellUpdates
             foreach (var categoryGroup in categoryGroups)
             {
                 var destinations = Shown(categoryGroup)
+                    .Where(i => !multiple || i.Kind != "Separator")
                     .Select(i => new JumpDestinationDefinition { Key = Key(i.Id), Link = ItemLink(i) }).ToArray();
                 if (multiple && destinations.Length == 0) continue;
                 categories.Add(new()

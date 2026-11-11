@@ -121,10 +121,13 @@ internal static class CategoryChecks
     {
         var fixture = new Fixture(root, "multiple");
         var other = fixture.Settings.Groups[1];
-        var earlier = new Item { Name = "Earlier", Target = "earlier.exe", Order = -1 };
-        fixture.Group.Items.Add(earlier);
+        var earlier = new Item { Name = "Earlier", Target = "earlier.exe", Order = -2 };
+        var separator = new Item { Kind = "Separator", Order = -1 };
+        fixture.Group.Items.AddRange([earlier, separator]);
+        other.Items.Add(new Item { Kind = "Separator", Order = -1 });
         fixture.Group.Order = 3;
         fixture.Settings.Groups.Add(new Group("Empty") { Order = 1 });
+        fixture.Settings.Groups.Add(new Group("Separators only") { Order = 1, Items = [new Item { Kind = "Separator" }] });
         var hidden = new Item { Name = "Hidden", Target = "hidden.exe", JumpListVisibility = JumpListItemVisibility.Excluded };
         fixture.Settings.Groups.Add(new Group("Fully excluded") { Order = 2, Items = [hidden] });
         fixture.Settings.DisplayMode = LauncherDisplayMode.MultipleCategories;
@@ -135,12 +138,19 @@ internal static class CategoryChecks
 
         var definition = ShellUpdates.CreateDefinition(fixture.Group, Environment.ProcessPath!, saved);
         Require(definition.Category is null && definition.Categories.Select(c => c?.Name).SequenceEqual(new[] { "Other", "Category" }) &&
+            definition.Categories[0]!.Destinations.Single().Key == Key(fixture.Hidden) &&
             definition.Categories[1]!.Destinations.Select(d => d.Key).SequenceEqual(new[] { Key(earlier), Key(fixture.Active) }),
             "category order, item order, or empty headings");
-        Require(definition.Tasks.Select(t => t?.Arguments).SequenceEqual(new[] { "--previous", "--next", "--activate" }) &&
+        Require(definition.Entries.All(e => e?.IsSeparator == false) &&
+            definition.Tasks.Select(t => t?.Arguments).SequenceEqual(new[] { "--previous", "--next", "--activate" }) &&
             definition.Categories[0]!.TasksFallback is null &&
             definition.Categories[1]!.TasksFallback!.Select(e => e?.Key).SequenceEqual(new[] { Key(earlier), Key(fixture.Active) }) &&
             JumpListValidator.Validate(definition).Count == 0, "navigation and selected group keyed fallback");
+        var tracking = definition.RemovedDestinationTracking!;
+        var excludedKeys = new[] { Key(fixture.Excluded), Key(hidden) };
+        Require(tracking.MatchOnly.Select(m => m.Key).ToHashSet().SetEquals(excludedKeys) &&
+            tracking.ExcludedDestinationKeys.ToHashSet().SetEquals(excludedKeys),
+            "separators entered tracking or an excluded item was lost");
 
         var shell = fixture.Open((plan, attempt) =>
         {
@@ -152,7 +162,27 @@ internal static class CategoryChecks
                 "retry did not durably exclude the non-selected group's removal");
             return Applied(JumpListDisplayMode.CategoryAndTasks);
         });
-        Require(await shell.UpdateAsync(fixture.Group) && fixture.Attempts == 2, "multiple Pending did not resolve");
+        Require(await shell.UpdateAsync(fixture.Group) && fixture.Attempts == 2 &&
+            shell.EffectiveDisplayMode == JumpListDisplayMode.CategoryAndTasks &&
+            shell.FallbackReason == JumpListFallbackReason.None && !shell.CategoryDeferredForSeparators &&
+            !File.Exists(fixture.Journal), "multiple Pending did not resolve to categories");
+        Require(Separators(fixture.Settings).SequenceEqual(Separators(saved)) &&
+            Separators(fixture.Store.LoadExisting()).SequenceEqual(Separators(saved)),
+            "multiple update changed a separator in memory or on disk");
+
+        var off = new AutoShellSync(shell.UpdateAsync, () => { }, shell.SyncKey);
+        fixture.Settings.DisplayMode = LauncherDisplayMode.Tasks;
+        fixture.Store.Save(fixture.Settings);
+        off.SelectionChanged(other);
+        var tasks = ShellUpdates.CreateDefinition(other, Environment.ProcessPath!, fixture.Settings);
+        Require(tasks.Entries.Count == 4 && tasks.Entries[3]!.IsSeparator &&
+            tasks.RemovedDestinationTracking!.ExcludedDestinationKeys.Contains(Key(fixture.Hidden)),
+            "mode switch lost the separator or resurrected an excluded item");
+        fixture.Settings.DisplayMode = LauncherDisplayMode.MultipleCategories;
+        fixture.Store.Save(fixture.Settings);
+        off.SelectionChanged(fixture.Group);
+        Require(off.State == AutoShellSync.SyncState.Off && fixture.Attempts == 2,
+            "changing the display mode while auto-sync was off triggered Apply");
 
         shell = fixture.Open((plan, attempt) =>
         {
@@ -178,11 +208,13 @@ internal static class CategoryChecks
         });
         sync = new AutoShellSync(shell.UpdateAsync, () => { }, shell.SyncKey,
             () => shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied);
-        sync.SelectionChanged(fixture.Group);
-        Require(fixture.Attempts == 0, "multiple applied while auto-sync off");
         sync.Start(true, fixture.Group);
         sync.SelectionChanged(other);
         Require(fixture.Attempts == 1, "multiple reapplied on selection alone");
+        separator.Order = 1;
+        fixture.Store.Save(fixture.Settings);
+        sync.SelectionChanged(fixture.Group);
+        Require(fixture.Attempts == 1, "multiple reapplied when only a separator moved");
         fixture.Group.CategoryDisplayName = "New heading";
         fixture.Settings.SelectedGroupId = other.Id;
         fixture.Store.Save(fixture.Settings);
@@ -201,26 +233,36 @@ internal static class CategoryChecks
         sync = new AutoShellSync(shell.UpdateAsync, () => { }, shell.SyncKey,
             () => shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied);
         sync.Start(true, fixture.Group);
+        Require(shell.EffectiveDisplayMode == JumpListDisplayMode.TasksFallback &&
+            shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied && !shell.CategoryDeferredForSeparators,
+            "multiple did not preserve privacy fallback with separators");
         sync.SelectionChanged(other);
-        Require(fixture.Attempts == 2, "privacy fallback did not retry categories on selection");
+        Require(fixture.Attempts == 2 && shell.EffectiveDisplayMode == JumpListDisplayMode.CategoryAndTasks &&
+            shell.FallbackReason == JumpListFallbackReason.None, "privacy fallback did not retry categories on selection");
         await sync.StopAndWaitAsync();
 
-        other.Items.Add(new Item { Kind = "Separator" });
-        fixture.Store.Save(fixture.Settings);
-        shell = fixture.Open((plan, _) =>
+        var onlySeparators = new Fixture(root, "multiple-empty");
+        onlySeparators.Settings.DisplayMode = LauncherDisplayMode.MultipleCategories;
+        foreach (var group in onlySeparators.Settings.Groups)
+            group.Items = [new Item { Kind = "Separator" }];
+        onlySeparators.Store.Save(onlySeparators.Settings);
+        shell = onlySeparators.Open((plan, _) =>
         {
-            Require(plan.Categories.Count == 0 && plan.Tasks.Count == 6 && plan.Entries.All(e => e?.IsSeparator == false) &&
-                plan.RemovedDestinationTracking!.ExcludedDestinationKeys.Contains(Key(fixture.Hidden)),
-                "separator in a non-selected group did not defer to selected Tasks");
+            Require(plan.Categories.Count == 0 && plan.Entries.Count == 3 &&
+                plan.Entries.All(e => e?.IsSeparator == false) && plan.RemovedDestinationTracking!.MatchOnly.Count == 0,
+                "separator-only groups produced categories, tasks, or tracking");
             return Applied(JumpListDisplayMode.TasksOnly);
         });
-        Require(await shell.UpdateAsync(fixture.Group) && shell.CategoryDeferredForSeparators, "multiple separator reason missing");
-        other.Items.RemoveAll(i => i.Kind == "Separator");
+        Require(await shell.UpdateAsync(onlySeparators.Group) && shell.MultipleCategoriesEmpty &&
+            shell.EffectiveDisplayMode == JumpListDisplayMode.TasksOnly &&
+            shell.FallbackReason == JumpListFallbackReason.None && !shell.CategoryDeferredForSeparators,
+            "empty multiple mode did not keep only the fixed Tasks");
 
         other.Items.AddRange(Enumerable.Range(0, 94).Select(i => new Item { Name = "Item " + i, Target = "item.exe" }));
         fixture.Store.Save(fixture.Settings);
         definition = ShellUpdates.CreateDefinition(fixture.Group, Environment.ProcessPath!, fixture.Settings);
-        Require(definition.Categories.Sum(c => c!.Destinations.Count) == 97 && definition.Tasks.Count == 3, "multiple cap boundary");
+        Require(definition.Categories.Sum(c => c!.Destinations.Count) == 97 && definition.Tasks.Count == 3 &&
+            JumpListValidator.Validate(definition).Count == 0, "separators counted against the multiple cap");
         other.Items.Add(new Item { Name = "Overflow", Target = "item.exe" });
         fixture.Store.Save(fixture.Settings);
         shell = fixture.Open((_, _) => throw new Exception("cap failure reached publisher"));
@@ -231,6 +273,9 @@ internal static class CategoryChecks
         fixture.Store.Save(fixture.Settings);
         Require(!await shell.UpdateAsync(fixture.Group) && fixture.Attempts == 0 &&
             fixture.Status.Contains("重複"), "duplicate destination key reached publisher");
+
+        static IEnumerable<(Guid GroupId, Guid ItemId, int Order)> Separators(Settings settings) =>
+            settings.Groups.SelectMany(g => g.Items.Where(i => i.Kind == "Separator").Select(i => (g.Id, i.Id, i.Order)));
     }
 
     private static async Task Restore(string root, string name, JumpListApplyResult failureOrSuccess, int expectedAttempts,
