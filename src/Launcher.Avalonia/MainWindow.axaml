@@ -1,0 +1,94 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Launcher.AvaloniaApp.MainWindow"
+        Title="JumpList Launcher Avalonia"
+        Width="960" Height="620" MinWidth="680" MinHeight="450">
+    <Window.Styles>
+        <Style Selector="TextBlock.heading">
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Border.rule">
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+        </Style>
+        <Style Selector="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+    </Window.Styles>
+    <Grid RowDefinitions="Auto,*,Auto">
+        <Border Classes="rule" BorderThickness="0,0,0,1" Padding="20,14">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <TextBlock Classes="heading" Text="JumpList Launcher" VerticalAlignment="Center" />
+                <Button Grid.Column="1" x:Name="updateShell" Classes="accent"
+                        Content="JumpListに反映" IsEnabled="False" ToolTip.ShowOnDisabled="True" />
+                <Button Grid.Column="2" x:Name="openSettings" Content="設定" />
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="1" ColumnDefinitions="204,*" Margin="20,16" ColumnSpacing="16">
+            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Classes="heading" Text="グループ" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" x:Name="addGroup" Content="＋ 追加"
+                            AutomationProperties.Name="グループを追加" />
+                </Grid>
+                <Grid Grid.Row="1">
+                    <ListBox x:Name="groups" AutomationProperties.Name="グループ一覧"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                    <StackPanel x:Name="emptyGroups" Margin="8" Spacing="8"
+                                VerticalAlignment="Center" HorizontalAlignment="Center" IsVisible="False">
+                        <TextBlock Text="グループがありません" TextWrapping="Wrap" />
+                        <Button x:Name="createFirstGroup" Content="グループを作成" />
+                    </StackPanel>
+                </Grid>
+                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6">
+                    <Button x:Name="renameGroup" Content="名前変更" />
+                    <Button x:Name="deleteGroup" Content="削除" AutomationProperties.Name="グループを削除" />
+                </StackPanel>
+            </Grid>
+
+            <Border Grid.Column="1" Classes="rule" BorderThickness="1,0,0,0" Padding="16,0,0,0">
+                <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock x:Name="groupHeading" Classes="heading" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <Button Grid.Column="1" x:Name="addItem" Content="＋ アイテムを追加" />
+                    </Grid>
+                    <TextBlock Grid.Row="1" x:Name="itemCount" />
+                    <Grid Grid.Row="2" x:Name="itemDropArea" Background="Transparent" DragDrop.AllowDrop="True">
+                        <ListBox x:Name="items" AutomationProperties.Name="アイテム一覧"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                        <StackPanel x:Name="emptyItems" Margin="8" Spacing="8" IsVisible="False"
+                                    VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <TextBlock x:Name="emptyItemsMessage" TextWrapping="Wrap" />
+                            <Button x:Name="createFirstItem" Content="アイテムを追加" />
+                        </StackPanel>
+                        <Border x:Name="itemDropHighlight" IsVisible="False" IsHitTestVisible="False"
+                                BorderBrush="{DynamicResource SystemControlHighlightAccentBrush}"
+                                BorderThickness="2" CornerRadius="4" />
+                    </Grid>
+                    <WrapPanel Grid.Row="3" ItemSpacing="6" LineSpacing="6">
+                        <Button x:Name="runItem" Content="実行" />
+                        <Button x:Name="editItem" Content="編集" />
+                        <Button x:Name="deleteItem" Content="削除" AutomationProperties.Name="アイテムを削除" />
+                        <Button x:Name="moveItemUp" Content="上へ" />
+                        <Button x:Name="moveItemDown" Content="下へ" />
+                        <Button x:Name="addSeparator" Content="区切り線を追加" />
+                        <Button x:Name="restoreItem" Content="JumpListに再表示" />
+                    </WrapPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="2" Classes="rule" BorderThickness="0,1,0,0" Padding="20,10">
+            <StackPanel Spacing="3">
+                <TextBlock x:Name="saveStatus" Text="設定の保存: 未実行" />
+                <TextBlock x:Name="shellTarget" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="shellStatus" Text="Shell反映結果: 未確認" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="error" IsVisible="False" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

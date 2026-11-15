@@ -26,36 +26,67 @@ internal sealed class ShellUpdates
     internal int LastCategoryCount { get; private set; }
     internal bool MultipleCategoriesEmpty { get; private set; }
     internal bool IsBusy => busy;
-    internal const string AppId = "Moz.JumpListLauncher.Avalonia.App02";
     private bool busy;
     private bool blocked;
     internal enum GateResult { Unchecked, Pass, Blocked }
     internal GateResult GateState { get; private set; } = GateResult.Unchecked;
-    internal bool CheckConditions()
+    internal string? LastCheckDetail { get; private set; }
+
+    internal bool CheckConditions() => CheckConditions(session => session.CheckConditions());
+
+    internal bool CheckDeleteConditions() =>
+        CheckConditions(session => session.CheckConditions(delete: true)) || ReportRefusal("削除");
+
+    private bool CheckConditions(Action<ShellSession> check)
     {
-        if (!Program.ShellMode) { GateState = GateResult.Blocked; status("安全条件: BLOCKED（通常モード）"); return false; }
-        if (busy || blocked) { GateState = GateResult.Blocked; status("安全条件: BLOCKED（操作中または停止中）"); return false; }
+        if (busy || blocked) return false;
+
         try
         {
-            sessionFactory().CheckConditions();
-            GateState = GateResult.Pass; status("安全条件: PASS（実操作時に再確認）"); return true;
+            if (!Program.ShellMode) throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
+            check(sessionFactory());
+            GateState = GateResult.Pass;
+            LastCheckDetail = null;
+            return true;
         }
-        catch (Exception ex) { GateState = GateResult.Blocked; status("安全条件: BLOCKED / " + ex.Message); return false; }
+        catch (ShellRefusedException ex)
+        {
+            GateState = GateResult.Blocked;
+            LastCheckDetail = ex.Message;
+            return false;
+        }
     }
+#if LAUNCHER_GENERAL && (!LAUNCHER_GENERAL_SHELL_TEST || LAUNCHER_GENERAL_SHELL_TEST_DELETE)
+    internal GeneralShellOwner? PrepareDelete()
+    {
+        GeneralShellOwner? confirmation = null;
+        if (!CheckConditions(session => confirmation = session.PrepareDelete()))
+            ReportRefusal("削除");
+        return confirmation;
+    }
+#endif
     internal Task<bool> UpdateAsync(Group? group) => UpdateCoreAsync(group, null);
 
     // Explicit operation for an excluded item in the current group.
     internal Task<bool> RestoreItemAsync(Group group, Guid itemId)
     {
+#if LAUNCHER_GENERAL_SHELL_TEST
+        status("この試験構成では項目の再表示を実行できません。");
+        return Task.FromResult(false);
+#else
         if (settings.SelectedGroupId == group.Id) return UpdateCoreAsync(group, itemId);
         status("選択中のグループの項目だけを再表示できます。");
         return Task.FromResult(false);
+#endif
     }
 
     private async Task<bool> UpdateCoreAsync(Group? group, Guid? restoreId)
     {
-        if (!Program.ShellMode || GateState != GateResult.Pass || busy || blocked) { status("Shell 更新は利用できません。安全条件を確認してください。"); return false; }
-        busy = true; VmGate.Armed = true;
+        if (!CheckConditions()) return ReportRefusal("更新");
+        busy = true;
+#if LAUNCHER_DEVELOPMENT_VM
+        VmGate.Armed = true;
+#endif
         try
         {
             ApplyPlan plan;
@@ -69,6 +100,7 @@ internal sealed class ShellUpdates
             }
 
             var result = await ApplyAsync(plan);
+#if !LAUNCHER_GENERAL_SHELL_TEST
             if (ShellSession.IsPending(result))
             {
                 PersistNewRemovals(result);
@@ -106,6 +138,7 @@ internal sealed class ShellUpdates
                     PersistVisibility([FindExcludedItem(group.Id, itemId)], JumpListItemVisibility.Visible);
                 }
             }
+#endif
 
             if (IsApplied(result))
             {
@@ -114,16 +147,23 @@ internal sealed class ShellUpdates
                 status($"Shell 更新: 成功（{string.Join("、", details)}）");
                 return true;
             }
+#if !LAUNCHER_GENERAL_SHELL_TEST
             if (!ShellSession.IsPending(result))
+#endif
             {
-                blocked = true;
-                GateState = GateResult.Blocked;
+                BlockOperations($"{result.Status} / {result.ShellState}");
             }
             status($"Shell 更新停止: {result.Status} / {result.ShellState}");
             return false;
         }
-        catch (Exception ex) { blocked = true; GateState = GateResult.Blocked; status("Shell 更新失敗: " + ex.Message); return false; }
-        finally { VmGate.Armed = false; busy = false; }
+        catch (Exception ex) { BlockOperations(ex.Message); status("Shell 更新失敗: " + ex.Message); return false; }
+        finally
+        {
+#if LAUNCHER_DEVELOPMENT_VM
+            VmGate.Armed = false;
+#endif
+            busy = false;
+        }
     }
 
     private static bool IsApplied(JumpListApplyResult result) =>
@@ -133,6 +173,15 @@ internal sealed class ShellUpdates
     {
         RequireUsableSettings();
         var group = requestedGroup;
+#if LAUNCHER_GENERAL
+        var saved = store.LoadForShell();
+        if (requestedGroup?.Id != saved.SelectedGroupId)
+            throw new InvalidDataException("Shell 更新の前に対象グループの選択を保存してください。");
+        group = requestedGroup is null ? null : saved.Groups.SingleOrDefault(g => g.Id == requestedGroup.Id)
+            ?? throw new InvalidDataException("選択したグループが保存済み設定にありません。");
+        if (restoring is Guid id && !group!.Items.Any(i => i.Id == id && i.JumpListVisibility == JumpListItemVisibility.RestorePending))
+            throw new InvalidOperationException("再表示の準備状態が保存されていません。");
+#else
         Settings? saved = null;
         if (settings.RemovedDestinationTrackingEnabled)
         {
@@ -145,19 +194,33 @@ internal sealed class ShellUpdates
             if (restoring is Guid id && !group!.Items.Any(i => i.Id == id && i.JumpListVisibility == JumpListItemVisibility.RestorePending))
                 throw new InvalidOperationException("再表示の準備状態が保存されていません。");
         }
+#endif
 
         var plan = BuildPlan(group, Environment.ProcessPath!, saved, restoring);
         var errors = JumpListValidator.Validate(plan.Definition);
-        if (errors.Count > 0)
-            throw new InvalidDataException(errors[0].Message);
+        if (errors.FirstOrDefault() is { } error)
+        {
+            string message = error.Code switch
+            {
+                "Category.NameDuplicate" => "表示対象のグループ名が重複しています（大文字・小文字の違いも含む）。グループ名を変更してください。",
+                "Category.NameTooLong" => $"カテゴリ名は {JumpListValidator.MaxCategoryNameLength} 文字以内にしてください。",
+                "Category.NameControlChar" => "カテゴリ名に制御文字は使用できません。",
+                _ => error.Message
+            };
+            throw new InvalidDataException(message);
+        }
+#if LAUNCHER_GENERAL
+        return plan with { Revision = store.Revision };
+#else
         return plan;
+#endif
     }
 
     private async Task<JumpListApplyResult> ApplyAsync(ApplyPlan plan)
     {
         LastApplyResult = null;
         CategoryDeferredForSeparators = false;
-        var result = await sessionFactory().ExecuteAsync(plan.Definition);
+        var result = await sessionFactory().ExecuteAsync(plan.Definition, canUseSettings(), plan.Revision);
         LastApplyResult = result;
         CategoryDeferredForSeparators = plan.CategoryDeferredForSeparators;
         LastCategoryCount = plan.Definition.Categories.Count;
@@ -197,27 +260,60 @@ internal sealed class ShellUpdates
         }
     }
 
-    internal async Task<bool> DeleteAsync(bool confirmed)
+    internal async Task<bool> DeleteAsync(bool confirmed
+#if LAUNCHER_GENERAL
+        , GeneralShellOwner? confirmation = null
+#endif
+    )
     {
         if (!confirmed) return false;
-        if (!Program.ShellMode || GateState != GateResult.Pass || busy || blocked) { status("Shell 削除は利用できません。安全条件を確認してください。"); return false; }
-        busy = true; VmGate.Armed = true;
+        if (!CheckDeleteConditions()) return false;
+        busy = true;
+#if LAUNCHER_DEVELOPMENT_VM
+        VmGate.Armed = true;
+#endif
         try
         {
-            var result = await sessionFactory().DeleteAsync();
+            var result = await sessionFactory().DeleteAsync(confirmed
+#if LAUNCHER_GENERAL
+                , confirmation
+#endif
+            );
             if (result.Succeeded && result.ShellState == JumpListShellState.Applied)
             {
                 LastApplyResult = null;
                 CategoryDeferredForSeparators = false;
                 status("カスタム JumpList を削除しました。再登録には明示的な Shell 更新が必要です。"); return true;
             }
-            blocked = true; GateState = GateResult.Blocked; status($"Shell 削除失敗: {result.Status} / {result.ShellState}"); return false;
+            BlockOperations($"{result.Status} / {result.ShellState}");
+            status($"Shell 削除失敗: {result.Status} / {result.ShellState}");
+            return false;
         }
-        catch (Exception ex) { blocked = true; GateState = GateResult.Blocked; status("Shell 削除失敗: " + ex.Message); return false; }
-        finally { VmGate.Armed = false; busy = false; }
+        catch (Exception ex) { BlockOperations(ex.Message); status("Shell 削除失敗: " + ex.Message); return false; }
+        finally
+        {
+#if LAUNCHER_DEVELOPMENT_VM
+            VmGate.Armed = false;
+#endif
+            busy = false;
+        }
     }
+    private bool ReportRefusal(string operation)
+    {
+        string? reason = busy ? "別の Shell 操作が実行中です。" : LastCheckDetail;
+        status($"Shell {operation}を中止しました: {reason}");
+        return false;
+    }
+
+    private void BlockOperations(string reason)
+    {
+        blocked = true;
+        GateState = GateResult.Blocked;
+        LastCheckDetail = reason;
+    }
+
     private const int MaxGroupItems = JumpListValidator.MaxTasks - 3;
-    private sealed record ApplyPlan(JumpListDefinition Definition, bool CategoryDeferredForSeparators);
+    private sealed record ApplyPlan(JumpListDefinition Definition, bool CategoryDeferredForSeparators, string? Revision = null);
 
     private static string Key(Guid id) => id.ToString("N");
     private static string RunArguments(Guid id) => "--run-item " + Key(id);
@@ -247,7 +343,7 @@ internal sealed class ShellUpdates
         // Selection only affects the fallback. Keep the primary key stable while browsing groups.
         var groups = settings.Groups.OrderBy(g => g.Order).Select(g => new
         {
-            g.Id, g.CategoryDisplayName,
+            g.Id, g.Name,
             Items = g.Items.Where(i => i.Kind != "Separator").OrderBy(i => i.Order).Select(i => new { i.Id, i.Name })
         });
         return (JsonSerializer.Serialize(new { mode, groups }), group?.Id);
@@ -314,7 +410,7 @@ internal sealed class ShellUpdates
                 if (multiple && destinations.Length == 0) continue;
                 categories.Add(new()
                 {
-                    Name = categoryGroup.CategoryDisplayName,
+                    Name = multiple ? categoryGroup.Name : categoryGroup.CategoryDisplayName,
                     Destinations = destinations,
                     TasksFallback = categoryGroup.Id == group?.Id
                         ? destinations.Select(d => JumpListEntry.ForKeyedTask(d.Key, d.Link)).ToArray() : null
@@ -343,8 +439,8 @@ internal sealed class ShellUpdates
         }
 
         var definition = multiple
-            ? JumpListDefinition.FromEntriesWithCategories(AppId, entries, categories, tracking)
-            : JumpListDefinition.FromEntries(AppId, entries, categories.SingleOrDefault(), tracking);
+            ? JumpListDefinition.FromEntriesWithCategories(ShellProfile.AppId, entries, categories, tracking)
+            : JumpListDefinition.FromEntries(ShellProfile.AppId, entries, categories.SingleOrDefault(), tracking);
         return new(definition, deferCategory);
     }
 }

@@ -1,0 +1,89 @@
+using Avalonia.Controls;
+
+namespace Launcher.AvaloniaApp;
+
+internal sealed partial class SettingsDialog : Window
+{
+    internal sealed record State(
+        LauncherDisplayMode DisplayMode, string? CategoryText, bool CanEdit, bool HasSelectedGroup,
+        bool CanDeleteShell, bool CanStartSync, bool CanStopSync,
+        string BuildMode, string GateStatus, string SyncStatus, string EffectiveMode);
+
+    private bool updating;
+
+    internal event Action<LauncherDisplayMode>? DisplayModeRequested;
+    internal event Func<Task>? EditCategoryRequested;
+    internal event Action? CopyCategoryRequested;
+    internal event Func<Task>? DeleteShellRequested;
+    internal event Action? StartSyncRequested;
+    internal event Action? StopSyncRequested;
+    internal event Func<Task>? DetailsRequested;
+
+    public SettingsDialog()
+    {
+        InitializeComponent();
+        displayMode.ItemsSource = new[] { "Tasks", "単一カテゴリ", "複数カテゴリ" };
+        displayMode.SelectionChanged += (_, _) =>
+        {
+            if (!updating && displayMode.SelectedIndex >= 0)
+                DisplayModeRequested?.Invoke((LauncherDisplayMode)displayMode.SelectedIndex);
+        };
+        editCategory.Click += async (_, _) => { if (EditCategoryRequested is { } request) await request(); };
+        copyCategory.Click += (_, _) => CopyCategoryRequested?.Invoke();
+        deleteShell.Click += async (_, _) => { if (DeleteShellRequested is { } request) await request(); };
+        startSync.Click += (_, _) => StartSyncRequested?.Invoke();
+        stopSync.Click += (_, _) => StopSyncRequested?.Invoke();
+        showDetails.Click += async (_, _) => { if (DetailsRequested is { } request) await request(); };
+        close.Click += (_, _) => Close();
+    }
+
+    internal void Update(State state)
+    {
+        updating = true;
+        try { displayMode.SelectedIndex = (int)state.DisplayMode; }
+        finally { updating = false; }
+        displayExplanation.Text = state.DisplayMode switch
+        {
+            LauncherDisplayMode.Tasks => "選択中のグループの項目を Tasks に表示します。",
+            LauncherDisplayMode.CustomCategory => "選択中のグループをカテゴリに表示します。区切り線がある場合は Tasks に表示します。",
+            LauncherDisplayMode.MultipleCategories => "表示対象の項目があるグループを、グループ名を見出しにして表示します。対象のグループにはそれぞれ異なる名前を付けてください。カテゴリが拒否された場合、選択中のグループの項目が Tasks の候補になります。",
+            _ => ""
+        };
+        displayMode.IsEnabled = state.CanEdit;
+        categoryName.Text = state.CategoryText;
+        bool singleCategory = state.DisplayMode == LauncherDisplayMode.CustomCategory;
+        categoryName.IsVisible = editCategory.IsVisible = copyCategory.IsVisible = singleCategory;
+        editCategory.IsEnabled = copyCategory.IsEnabled = singleCategory && state.CanEdit && state.HasSelectedGroup;
+        deleteShell.IsEnabled = state.CanDeleteShell;
+        startSync.IsEnabled = state.CanStartSync;
+        stopSync.IsEnabled = state.CanStopSync;
+        modeStatus.Text = state.BuildMode;
+        gateStatus.Text = state.GateStatus;
+        syncStatus.Text = state.SyncStatus;
+        effectiveMode.Text = state.EffectiveMode;
+    }
+
+    internal void UpdateFeedback(string? save, string? message)
+    {
+        saveStatus.Text = save;
+        error.Text = message;
+        error.IsVisible = !string.IsNullOrEmpty(message);
+        ToolTip.SetTip(error, message);
+    }
+
+    internal void UpdateShellResult(string? message) => shellResult.Text = message;
+
+    internal static void FitToScreen(Window dialog, Window owner)
+    {
+        var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
+        if (screen is null) return;
+
+        // Leave space for the native frame, including on high-DPI displays.
+        double width = screen.WorkingArea.Width / screen.Scaling - 32;
+        double height = screen.WorkingArea.Height / screen.Scaling - 64;
+        dialog.Width = Math.Min(dialog.Width, width);
+        dialog.Height = Math.Min(dialog.Height, height);
+        dialog.MinWidth = Math.Min(320, dialog.Width);
+        dialog.MinHeight = Math.Min(200, dialog.Height);
+    }
+}

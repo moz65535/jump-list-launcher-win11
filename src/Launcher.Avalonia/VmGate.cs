@@ -30,13 +30,12 @@ internal static class VmGate
     internal static bool Armed { get; set; }
     internal static Configuration ReadConfiguration(Stream? source)
     {
-        const string refusal = "VM Shell gate rejected: local build configuration is missing or invalid.";
         if (source is null)
-            throw new InvalidOperationException(refusal);
+            throw new ShellRefusedException(ShellRefusal.InvalidConfiguration);
 
         Configuration? configuration;
         try { configuration = JsonSerializer.Deserialize<Configuration>(source, ConfigurationJson); }
-        catch (JsonException) { throw new InvalidOperationException(refusal); }
+        catch (JsonException) { throw new ShellRefusedException(ShellRefusal.InvalidConfiguration); }
 
         if (configuration?.VmId is not { Length: 36 } ||
             !Guid.TryParseExact(configuration.VmId, "D", out var id) || id == Guid.Empty ||
@@ -44,7 +43,7 @@ internal static class VmGate
             userName != userName.Trim() || userName.EndsWith('.') ||
             userName.IndexOfAny(['"', '/', '\\', '[', ']', ':', ';', '|', '=', ',', '+', '*', '?', '<', '>', '@']) >= 0 ||
             userName.Any(char.IsControl))
-            throw new InvalidOperationException(refusal);
+            throw new ShellRefusedException(ShellRefusal.InvalidConfiguration);
 
         return configuration;
     }
@@ -60,7 +59,7 @@ internal static class VmGate
     {
         if (!e.ExplicitMode || (requireArmed && !e.Armed) || a is null || !a.HostVerifiedRunning || !a.CollisionChecked || !a.RecoveryChecked ||
             !string.Equals(a.VmId, configuration.VmId, StringComparison.OrdinalIgnoreCase) || !e.Interactive || !e.IsHyperV ||
-            !e.IdentitySet || e.ProcessAppId != ShellUpdates.AppId || a.AppId != ShellUpdates.AppId ||
+            !e.IdentitySet || e.ProcessAppId != ShellProfile.AppId || a.AppId != ShellProfile.AppId ||
             !string.Equals(e.UserName, configuration.UserName, StringComparison.OrdinalIgnoreCase) || e.Session <= 0 ||
             string.IsNullOrWhiteSpace(e.UserSid) || a.UserSid != e.UserSid || a.Session != e.Session ||
             string.IsNullOrWhiteSpace(e.Machine) || a.Machine != e.Machine ||
@@ -71,7 +70,7 @@ internal static class VmGate
             throw new InvalidOperationException("VM Shell gate rejected: executable name.");
         if (!string.Equals(Path.GetFileName(e.Shortcut), ShortcutName, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("VM Shell gate rejected: shortcut name.");
-        verifyShortcut(e.Shortcut, e.Executable, ShellUpdates.AppId);
+        verifyShortcut(e.Shortcut, e.Executable, ShellProfile.AppId);
     }
     private static bool SamePath(string? a, string? b) => !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b) &&
         Path.IsPathFullyQualified(a) && Path.IsPathFullyQualified(b) && string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
@@ -87,6 +86,10 @@ internal static class VmGate
             Environment.UserInteractive, firmware.Contains("Microsoft Corporation", StringComparison.OrdinalIgnoreCase) && firmware.Contains("Virtual Machine", StringComparison.OrdinalIgnoreCase),
             Environment.MachineName, Environment.UserName, WindowsIdentity.GetCurrent().User?.Value ?? "", Process.GetCurrentProcess().SessionId,
             Environment.ProcessPath ?? "", ShortcutPath, DataDirectory, File.Exists(Path.Combine(DataDirectory, "shell-operation.json")));
-        Validate(configuration, approval, environment, ShortcutCheck.Verify, requireArmed);
+        Validate(configuration, approval, environment, (shortcut, executable, appId) =>
+        {
+            try { ShortcutCheck.Verify(shortcut, executable, appId); }
+            catch (Exception) { throw new ShellRefusedException(ShellRefusal.ShortcutMismatch); }
+        }, requireArmed);
     }
 }

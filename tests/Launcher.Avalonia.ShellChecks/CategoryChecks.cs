@@ -6,6 +6,8 @@ internal static class CategoryChecks
 {
     internal static async Task Run(string root)
     {
+        CheckDisplayModeSave(root);
+        CheckGroupNames(root);
         var normal = new Fixture(root, "category");
         var initial = normal.Store.LoadExisting();
         Require(initial.Groups[0].Name == "Renamed" && initial.Groups[0].CategoryDisplayName == "Category",
@@ -117,6 +119,55 @@ internal static class CategoryChecks
         await MultipleCategories(root);
     }
 
+    private static void CheckDisplayModeSave(string root)
+    {
+        var settings = new Settings();
+        var store = new SettingsStore(Path.Combine(root, "display-mode", "settings.json"));
+        store.Save(settings);
+
+        Require(!settings.TryChangeDisplayMode(LauncherDisplayMode.MultipleCategories, () => false),
+            "failed display mode save was reported as successful");
+        Require(settings.DisplayMode == LauncherDisplayMode.Tasks && !settings.RemovedDestinationTrackingEnabled &&
+            store.LoadExisting().DisplayMode == LauncherDisplayMode.Tasks, "failed save changed mode or tracking");
+        Require(settings.TryChangeDisplayMode(LauncherDisplayMode.CustomCategory, () =>
+        {
+            store.Save(settings);
+            return true;
+        }), "display mode save failed");
+        var saved = store.LoadExisting();
+        Require(saved.DisplayMode == LauncherDisplayMode.CustomCategory && saved.RemovedDestinationTrackingEnabled,
+            "saved mode and tracking did not survive reload");
+    }
+
+    private static void CheckGroupNames(string root)
+    {
+        var group = new Group("新しいグループ") { Items = [new() { Name = "Item", Target = "item.exe" }] };
+        Require(group.Name == "新しいグループ" && group.CategoryDisplayName == group.Name, "new group name defaults");
+        group.CategoryDisplayName = "Independent category";
+        var settings = new Settings { DisplayMode = LauncherDisplayMode.MultipleCategories, Groups = [group] };
+        var store = new SettingsStore(Path.Combine(root, "group-names.json"));
+
+        store.Save(settings);
+        var saved = store.LoadExisting();
+        var definition = ShellUpdates.CreateDefinition(saved.Groups.Single(), Environment.ProcessPath!, saved);
+        Require(definition.Categories.Single()!.Name == "新しいグループ", "multiple used the single category name");
+
+        settings.Groups.Remove(group);
+        store.Save(settings);
+        saved = store.LoadExisting();
+        Require(saved.Groups.Count == 0 &&
+            ShellUpdates.CreateDefinition(null, Environment.ProcessPath!, saved).Categories.Count == 0,
+            "deleted group was saved or generated");
+
+        var replacement = new Group("Replacement") { Items = [new() { Name = "Item", Target = "item.exe" }] };
+        settings.Groups.Add(replacement);
+        store.Save(settings);
+        saved = store.LoadExisting();
+        Require(saved.Groups.Single().Id == replacement.Id &&
+            ShellUpdates.CreateDefinition(saved.Groups.Single(), Environment.ProcessPath!, saved).Categories.Single()!.Name == "Replacement",
+            "replacement inherited a deleted group category");
+    }
+
     private static async Task MultipleCategories(string root)
     {
         var fixture = new Fixture(root, "multiple");
@@ -137,7 +188,7 @@ internal static class CategoryChecks
             saved.RemovedDestinationTrackingEnabled && saved.SelectedGroupId == fixture.Group.Id, "multiple settings round trip");
 
         var definition = ShellUpdates.CreateDefinition(fixture.Group, Environment.ProcessPath!, saved);
-        Require(definition.Category is null && definition.Categories.Select(c => c?.Name).SequenceEqual(new[] { "Other", "Category" }) &&
+        Require(definition.Category is null && definition.Categories.Select(c => c?.Name).SequenceEqual(new[] { "Other", "Renamed" }) &&
             definition.Categories[0]!.Destinations.Single().Key == Key(fixture.Hidden) &&
             definition.Categories[1]!.Destinations.Select(d => d.Key).SequenceEqual(new[] { Key(earlier), Key(fixture.Active) }),
             "category order, item order, or empty headings");
@@ -156,7 +207,7 @@ internal static class CategoryChecks
         {
             if (attempt == 1) return Pending(fixture.Hidden);
             Require(fixture.Saved(fixture.Hidden) == JumpListItemVisibility.Excluded &&
-                plan.Categories.Count == 1 && plan.Categories[0]!.Name == "Category" &&
+                plan.Categories.Count == 1 && plan.Categories[0]!.Name == "Renamed" &&
                 plan.RemovedDestinationTracking!.MatchOnly.Any(m => m.Key == Key(fixture.Hidden)) &&
                 plan.RemovedDestinationTracking.ExcludedDestinationKeys.Contains(Key(fixture.Hidden)),
                 "retry did not durably exclude the non-selected group's removal");
@@ -203,7 +254,7 @@ internal static class CategoryChecks
 
         shell = fixture.Open((plan, attempt) =>
         {
-            Require(plan.Categories.Single()!.Name == (attempt == 1 ? "Category" : "New heading"), "category name update missing");
+            Require(plan.Categories.Single()!.Name == (attempt == 1 ? "Renamed" : "New heading"), "category name update missing");
             return Applied(JumpListDisplayMode.CategoryAndTasks);
         });
         sync = new AutoShellSync(shell.UpdateAsync, () => { }, shell.SyncKey,
@@ -215,12 +266,24 @@ internal static class CategoryChecks
         fixture.Store.Save(fixture.Settings);
         sync.SelectionChanged(fixture.Group);
         Require(fixture.Attempts == 1, "multiple reapplied when only a separator moved");
-        fixture.Group.CategoryDisplayName = "New heading";
+        fixture.Group.CategoryDisplayName = "Unused single category heading";
+        sync.SelectionChanged(fixture.Group);
+        Require(fixture.Attempts == 1, "multiple reapplied for a single category name");
+        fixture.Group.Name = "New heading";
         fixture.Settings.SelectedGroupId = other.Id;
         fixture.Store.Save(fixture.Settings);
         sync.SelectionChanged(other);
-        Require(fixture.Attempts == 2, "non-selected category edit did not sync");
+        Require(fixture.Attempts == 2, "non-selected group rename did not sync");
         await sync.StopAndWaitAsync();
+
+        var duplicate = new Group("new heading") { Items = [new() { Name = "Item", Target = "item.exe" }] };
+        fixture.Settings.Groups.Add(duplicate);
+        fixture.Store.Save(fixture.Settings);
+        shell = fixture.Open((_, _) => throw new Exception("duplicate group heading reached publisher"));
+        Require(!await shell.UpdateAsync(fixture.Group) && fixture.Attempts == 0 &&
+            fixture.Status.Contains("グループ名が重複"), "duplicate group heading was not explained");
+        fixture.Settings.Groups.Remove(duplicate);
+        fixture.Store.Save(fixture.Settings);
 
         shell = fixture.Open((plan, attempt) =>
         {
@@ -353,7 +416,7 @@ internal static class CategoryChecks
         {
             Directory = Path.Combine(root, name);
             System.IO.Directory.CreateDirectory(Directory);
-            File.WriteAllText(Path.Combine(Directory, "owner.txt"), ShellUpdates.AppId + "|" + Environment.ProcessPath);
+            File.WriteAllText(Path.Combine(Directory, "owner.txt"), ShellProfile.AppId + "|" + Environment.ProcessPath);
             Group = new("Category") { Items = [Active, Excluded] };
             Group.Name = "Renamed";
             Settings = new() { DisplayMode = LauncherDisplayMode.CustomCategory, SelectedGroupId = Group.Id,
@@ -380,7 +443,6 @@ internal static class CategoryChecks
                     TimeoutShutdown = timeoutShutdown
                 },
                 () => { }));
-            Require(shell.CheckConditions(), "category gate setup");
             return shell;
         }
     }

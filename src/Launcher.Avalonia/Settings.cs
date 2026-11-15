@@ -59,20 +59,92 @@ public sealed class Settings
         get => trackRemovals;
         set => trackRemovals |= value;
     }
+
+    internal bool TryChangeDisplayMode(LauncherDisplayMode mode, Func<bool> save)
+    {
+        var previousMode = displayMode;
+        bool previousTracking = trackRemovals;
+        bool saved = false;
+        DisplayMode = mode;
+        try
+        {
+            saved = save();
+            return saved;
+        }
+        finally
+        {
+            if (!saved)
+            {
+                displayMode = previousMode;
+                trackRemovals = previousTracking;
+            }
+        }
+    }
 }
 internal sealed class SettingsStore(string path)
 {
-    internal static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JumpListLauncher.Avalonia.Dev", "settings.json");
+    internal static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ShellProfile.SettingsDirectory, "settings.json");
+#if LAUNCHER_GENERAL
+    private string? loadedRevision;
+    internal string Revision => loadedRevision ?? "";
+    internal Settings LoadForShell()
+    {
+        using var lease = new GeneralFileLease();
+        var observed = lease.Hold(path);
+        RequireRevision(observed.ContentHash!, Revision);
+        return LoadExisting();
+    }
+
+    internal void RequireRevision(string revision) =>
+        RequireRevision(GeneralShellSetup.ReadIdentity(path, directory: false).ContentHash!, revision);
+
+    private static void RequireRevision(string observed, string revision)
+    {
+        if (observed != revision)
+            throw new IOException("設定が別のセッションで変更されました。アプリを開き直してください。");
+    }
+#endif
     internal Settings LoadExisting()
     {
+#if LAUNCHER_GENERAL
+        return Parse(File.ReadAllText(path));
+#else
         if (!File.Exists(path)) throw new FileNotFoundException("保存済み設定が見つかりません。", path);
         return Load();
+#endif
     }
-    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+#if LAUNCHER_GENERAL
+        AllowDuplicateProperties = false,
+#endif
+    };
     internal Settings Load()
     {
+#if LAUNCHER_GENERAL
+        try
+        {
+            using var lease = new GeneralFileLease();
+            var identity = lease.Hold(path);
+            var result = LoadExisting();
+            loadedRevision = identity.ContentHash;
+            return result;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            loadedRevision = null;
+            return Initial();
+        }
+        catch (System.ComponentModel.Win32Exception ex) { throw new IOException("設定ファイルを照合できません。", ex); }
+#else
         if (!File.Exists(path)) return Initial();
-        var result = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path), Options) ?? throw new InvalidDataException("設定が空です。");
+        return Parse(File.ReadAllText(path));
+#endif
+    }
+    private static Settings Parse(string json)
+    {
+        var result = JsonSerializer.Deserialize<Settings>(json, Options) ?? throw new InvalidDataException("設定が空です。");
         if (!Enum.IsDefined(result.DisplayMode) || result.Groups is null ||
             result.Groups.Any(g => g is null || g.Id == Guid.Empty || string.IsNullOrWhiteSpace(g.Name) || g.Items is null ||
             g.Items.Any(i => i is null || i.Id == Guid.Empty || !Enum.IsDefined(i.JumpListVisibility) || (i.Kind != "Task" && i.Kind != "Separator") ||
@@ -90,15 +162,73 @@ internal sealed class SettingsStore(string path)
     }
     internal void Save(Settings settings)
     {
-        string directory = Path.GetDirectoryName(path)!; Directory.CreateDirectory(directory);
+        string directory = Path.GetDirectoryName(path)!;
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+        using var lease = new GeneralFileLease();
+        try { lease.AcquireOperation(path); GeneralFileLease.RequireNoDeployment(path); }
+        catch (ShellRefusedException ex) { throw new IOException(ex.Message, ex); }
+        string journal = Path.Combine(GeneralFileLease.StateDirectory(path), "shell-operation.json");
+        try
+        {
+            File.GetAttributes(journal);
+            throw new IOException("未完了の Shell 操作があるため、設定の保存を停止しました。");
+        }
+        catch (FileNotFoundException) { }
+        string? observed;
+        try { observed = lease.Hold(path).ContentHash; }
+        catch (FileNotFoundException) { observed = null; }
+        catch (System.ComponentModel.Win32Exception ex) { throw new IOException("設定ファイルを照合できません。", ex); }
+        RequireRevision(observed ?? "", Revision);
+#else
+        Directory.CreateDirectory(directory);
+#endif
         string temp = Path.Combine(directory, ".settings-" + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { JsonSerializer.Serialize(stream, settings, Options); stream.Flush(true); }
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+            string revision = GeneralShellSetup.ReadIdentity(temp, directory: false).ContentHash!;
+            lease.Release(path);
+            if (observed is not null) File.Replace(temp, path, null); else File.Move(temp, path);
+            loadedRevision = revision;
+#elif LAUNCHER_GENERAL
             if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
+#else
+            if (File.Exists(path)) ReplaceSavedSettings(temp); else File.Move(temp, path);
+#endif
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
+
+#if !LAUNCHER_GENERAL
+    private void ReplaceSavedSettings(string temp)
+    {
+        const int sharingViolation = unchecked((int)0x80070020);
+        const int unableToRemoveReplaced = unchecked((int)0x80070497);
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Replace(temp, path, null);
+                return;
+            }
+            // Both paths retain their names for these errors, so retry the same replacement.
+            catch (IOException ex) when (attempt < 2 && ex.HResult is sharingViolation or unableToRemoveReplaced)
+            {
+                Thread.Sleep(40 * (attempt + 1));
+            }
+        }
+    }
+#endif
+
+#if LAUNCHER_DEPLOYMENT_TOOL
+    internal static void CreateInitial(string path)
+    {
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        JsonSerializer.Serialize(stream, Initial(), Options);
+        stream.Flush(true);
+    }
+#endif
     private static Settings Initial() => new() { Groups = [
         new("Group A") { Order = 0, Items = [new() { Name = "Notepad", Target = "notepad.exe" }] },
         new("Group B") { Order = 1, Items = [new() { Name = "Calculator", Target = "calc.exe" }] }

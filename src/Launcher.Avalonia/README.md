@@ -4,7 +4,17 @@
 
 ローカルの Directory.Build.props / targets は、WPF 版のチャネル設定や出力先・ネイティブヘルパーのターゲットを継承しないためのものです。
 
-実 Shell 更新は明示的な VM 検証モードと承認ゲートが成立した場合に限ります。通常起動では無効です。
+## ビルドモード（APP-14E-03）
+
+`dotnet build src/Launcher.Avalonia/Launcher.Avalonia.csproj -c Debug` は既定の `Disabled` ビルドです。実 Shell 操作は無効です。Debug／Release と次のモード指定は独立しています。
+
+- `-p:LauncherShellMode=DevelopmentVm` は承認済みの専用 VM 用です。既存の `VmGate.local.json` をビルド時に必要とします。実 Shell 操作には `--shell-vm` 起動と GATE1 の通過が必要です。
+- `-p:LauncherShellMode=General` は一般配布向けです。非昇格の対話セッションで、正式配置・専用リンク・現在ユーザー・設定と owner の照合、操作ロック取得、未解決 journal がないことを確認してから操作します。AUMID は `Moz.JumpListLauncher.Avalonia.General`。削除は有効な成功履歴と明示確認が必要です。自動同期は毎起動 OFF です。
+- `-p:LauncherShellMode=GeneralShellTest` は使い捨て Windows の限定試験専用です。実操作の候補にするにはビルド時に `-p:GeneralShellTestGuestSid=<専用標準ユーザーの SID>` と `-p:GeneralShellTestGuestSessionId=<実測した対話 SessionId>` を指定します。SessionId は先頭ゼロのない正の Int32 が必須です。SID 未指定時と、SID または SessionId が実行環境と一致しない場合は実操作を拒否します。ゲストの正式配置、専用リンク、設定、owner と、owner と同じディレクトリに事前作成した通常ファイル `operation.lock` が必要です。Shell 更新は明示操作だけです。削除・再表示・自動同期は無効です。
+
+General の専用リンク仕様は、現在のユーザーの Programs フォルダーにある `JumpList Launcher Avalonia.lnk`、上記 AUMID、現在の Launcher EXE、空の引数、EXE の親ディレクトリを作業ディレクトリとする構成です。アプリはリンクを読み取りで照合します。正式 EXE は `%LOCALAPPDATA%\Programs\JumpListLauncher.Avalonia.General\app\Launcher.Avalonia.exe`。通常 General は事前作成された `shell/operation.lock` と、そのファイル・親ディレクトリの実体を記録した version 2 の owner を必要とします。セットアップ手順は `../Launcher.Avalonia.Setup/SETUP.txt` を参照してください。旧 owner の自動移行や未解決 journal の自動削除は行いません。ZIP 更新時は全セッションでアプリを終了してください。
+
+Avalonia の中間・最終出力は `obj/<モード>/` と `bin/<モード>/` に分かれます。General の ShellInterop 参照はデバッグシンボルなしで専用構成にビルドします。ShellChecks の既定は DevelopmentVm の Fake 回帰です。General の確認には ShellChecks のビルドにも `-p:LauncherShellMode=General` を指定します。
 
 ## VM Shell ゲート（APP-10C）
 
@@ -27,7 +37,7 @@
 }
 ```
 
-ビルド／publish 時に値が `Launcher.Avalonia.dll` のリソースへ埋め込まれます。設定済みの成果物は専用 VM での検証にのみ使い、共有・配布用は設定ファイルのない状態で空の出力先へビルドします。設定ファイルを配備先に置いたり、既存の承認 JSON を編集したりしても、ビルド時に埋め込んだ値は変わりません。設定なし・不正・不完全な設定でも通常のビルドは可能で、実 Shell 操作は拒否されます。
+DevelopmentVm のビルド／publish 時に値が `Launcher.Avalonia.dll` のリソースへ埋め込まれます。成果物は専用 VM での検証にのみ使います。設定ファイルを配備先に置いたり、既存の承認 JSON を編集したりしても、ビルド時に埋め込んだ値は変わりません。設定が不正・不完全なら実 Shell 操作は拒否されます。Disabled と General のビルドはローカル設定ファイルの有無にかかわらず利用できます。
 
 ホストで `Get-VM -Id '<専用VMのGUID>'` を確認し、事前に確認した専用 VM の名前と Running を照合します。対象の同一性・AUMID 衝突なし・操作対象・復旧方法は人が確認します。承認情報の作成・転送とゲスト側の実確認は APP-06 の手順に従います。
 
@@ -53,3 +63,15 @@ JSON は操作ミスを抑えるための人の申告であり、ホストの Ge
 アイテム一覧で「区切り線を追加」を押すと、選択行の直後（未選択なら末尾）に追加する。区切り線は選択して「上へ」「下へ」で移動でき、「削除」で1件削除する。編集・実行はできない。通常アイテムと同じ順序で保存され、再読込後も復元される。旧設定のKind未指定は通常アイテムとして読み込む。不明なKindは読み込みを拒否する。
 
 自動同期OFFでは変更を保存するだけで、ONでは保存成功後に既存の安全ゲートと同期経路を使う。Windowsは先頭・末尾や連続する区切り線の一部を表示しない場合があるが、保存内容は削除しない。今回のAvalonia側の区切り線反映は実Shell未検証で、専用VMでの確認は次工程。
+
+### General の検証用 ZIP
+
+Windows PowerShell ではなく PowerShell 7 を使用します。Launcher の現在のソースを、元の作業ツリーと別の領域にコピーします（.git、bin、obj、artifacts、VmGate.local.json は除外）。同じ階層の windows-shell-core-public-candidate フォルダーへ、ShellInterop の f6ab27ac758338c5a6d33fed81a623df6f723dca を git archive --format=zip で採取して展開します。作業中の ShellInterop HEAD は使いません。
+
+Build-GeneralZip.ps1 に、両ソースの外にある新規 -OutputDirectory、展開元の -DependencyArchive、次の原文を指定ファイル名で置いた -NoticesDirectory を渡します。スクリプトは固定依存と通知の SHA-256 を確認し、x64 / Framework-dependent / Release で publish した内容だけを ZIP に入れます。
+
+- Avalonia-MIT.txt: https://raw.githubusercontent.com/AvaloniaUI/Avalonia/2d79ba55fae1b1e71c69f93a668080c9029e6a31/licence.md
+- MicroCom-MIT.txt: https://raw.githubusercontent.com/kekekeks/MicroCom/76785efcafd91b5902fd19dd11145f6dd655b7b4/LICENSE
+- Tmds-DBus-MIT.txt: https://raw.githubusercontent.com/tmds/Tmds.DBus/b4a7fed0b878f74cb54f7cca84d2889af4e596ba/COPYING
+
+SetupChecks は候補 ZIP を引数に取り、隔離フォルダーと Fake リンクだけでセットアップ経路を確認します。実機のショートカットや設定を使いません。

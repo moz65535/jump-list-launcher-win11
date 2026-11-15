@@ -54,6 +54,36 @@ public static class LauncherShortcut
     {
         return new PropertyKey { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
     }
+#if LAUNCHER_GENERAL
+    public static (string AppId, string Target, string Arguments, string WorkingDirectory) Read(string shortcut)
+    {
+        object link = new ShellLink();
+        try
+        {
+            ((IPersistFile)link).Load(shortcut, 0);
+            IShellLink shell = (IShellLink)link;
+            StringBuilder target = new StringBuilder(32768), arguments = new StringBuilder(32768), directory = new StringBuilder(32768);
+            shell.GetPath(target, target.Capacity, IntPtr.Zero, 4); // SLGP_RAWPATH; never Resolve or save.
+            shell.GetArguments(arguments, arguments.Capacity);
+            shell.GetWorkingDirectory(directory, directory.Capacity);
+            if (target.Length >= target.Capacity - 1 || arguments.Length >= arguments.Capacity - 1 ||
+                directory.Length >= directory.Capacity - 1)
+                throw new InvalidDataException("Shortcut properties are truncated.");
+
+            PropertyKey key = AppIdKey();
+            ((IPropertyStore)link).GetValue(ref key, out PropVariant value);
+            try
+            {
+                if (value.Type != 31 || value.Pointer == IntPtr.Zero)
+                    throw new InvalidDataException("Shortcut AppUserModelID is missing.");
+                return (Marshal.PtrToStringUni(value.Pointer)!, target.ToString(), arguments.ToString(), directory.ToString());
+            }
+            finally { Marshal.ThrowExceptionForHR(PropVariantClear(ref value)); }
+        }
+        finally { Marshal.FinalReleaseComObject(link); }
+    }
+#endif
+#if !LAUNCHER_GENERAL || LAUNCHER_DEPLOYMENT_TOOL
     public static void Create(string executable, string shortcut, string appId)
     {
         if (!File.Exists(executable)) throw new FileNotFoundException("Build Launcher first.", executable);
@@ -63,7 +93,7 @@ public static class LauncherShortcut
         {
             IShellLink shell = (IShellLink)link;
             shell.SetPath(executable);
-            shell.SetWorkingDirectory(Path.GetDirectoryName(executable));
+            shell.SetWorkingDirectory(Path.GetDirectoryName(executable) ?? throw new InvalidDataException("Missing executable parent."));
             shell.SetDescription("JumpList Launcher for Windows 11");
             shell.SetIconLocation(executable, 0);
             shell.SetShowCmd(1);
@@ -103,4 +133,5 @@ public static class LauncherShortcut
         }
         finally { Marshal.FinalReleaseComObject(link); }
     }
+#endif
 }

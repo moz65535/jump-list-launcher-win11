@@ -1,53 +1,386 @@
 using ShellInterop.Core.JumpLists;
 using System.Text.Json;
 namespace Launcher.AvaloniaApp;
-// Call only after the VM gate has approved the identity and target.
 internal sealed class ShellSession
 {
     private static readonly SemaphoreSlim OperationLock = new(1, 1);
+#if LAUNCHER_DEVELOPMENT_VM
     private readonly string directoryPath;
     private readonly Action gate;
     private readonly Action readOnlyGate;
     private readonly Func<IJumpListPublisher> factory;
     internal ShellSession() : this(VmGate.DataDirectory,
         VmGate.Check,
-        () => new JumpListPublisher(new() { AppIdFilter = id => id == ShellUpdates.AppId }), VmGate.CheckReadOnly) { }
+        () => new JumpListPublisher(new() { AppIdFilter = id => id == ShellProfile.AppId }), VmGate.CheckReadOnly) { }
     internal ShellSession(string directoryPath, Action gate, Func<IJumpListPublisher> factory, Action? readOnlyGate = null)
     { this.directoryPath = directoryPath; this.gate = gate; this.factory = factory; this.readOnlyGate = readOnlyGate ?? gate; }
-    private string Journal => Path.Combine(directoryPath, "shell-operation.json");
     private string Owner => Path.Combine(directoryPath, "owner.txt");
-    internal void CheckConditions()
+#elif LAUNCHER_GENERAL
+    private readonly GeneralShellHistory history;
+    private readonly SettingsStore settings;
+    private readonly string settingsPath;
+    private readonly Func<GeneralShellSetup> inspectSetup;
+    private readonly Action requireUser;
+    private readonly Func<IJumpListPublisher> factory;
+    internal ShellSession() : this(SettingsStore.DefaultPath, GeneralShellSetup.Inspect,
+        () =>
+        {
+#if LAUNCHER_GENERAL_SHELL_TEST
+            if (!GeneralShellSetup.IsTestGuest())
+#else
+            if (!GeneralShellSetup.IsGeneralUser())
+#endif
+                throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
+        },
+        () => new JumpListPublisher(new()
+        {
+            AppIdFilter = GeneralShellSetup.MatchesAppId,
+#if LAUNCHER_GENERAL_SHELL_TEST_DELETE
+            LogSink = new TestShellLog(),
+#endif
+        })) { }
+
+    internal ShellSession(string settingsPath, Func<GeneralShellSetup> inspectSetup, Action requireUser,
+        Func<IJumpListPublisher> factory)
     {
-        readOnlyGate();
-        CheckOwnerAndJournal();
+        history = new(GeneralFileLease.StateDirectory(settingsPath));
+        settings = new(settingsPath);
+        this.settingsPath = settingsPath;
+        this.inspectSetup = inspectSetup;
+        this.requireUser = requireUser;
+        this.factory = factory;
     }
-    private void CheckOwnerAndJournal()
+    private string Journal => history.Journal;
+#endif
+#if LAUNCHER_DEVELOPMENT_VM
+    private string Journal => Path.Combine(directoryPath, "shell-operation.json");
+#endif
+
+    internal void CheckConditions(bool delete = false)
     {
-        if (File.Exists(Journal)) throw new InvalidOperationException("Unresolved Shell operation; inspect journal before any retry");
-        if (!File.Exists(Owner)) throw new InvalidOperationException("Owner record missing; Shell operation refused");
-        if (File.ReadAllText(Owner) != ShellUpdates.AppId + "|" + Environment.ProcessPath) throw new InvalidOperationException("Owner mismatch");
-    }
-    internal Task<JumpListApplyResult> ExecuteAsync(JumpListDefinition definition) => ExecuteCoreAsync(definition, false);
-    internal Task<JumpListApplyResult> DeleteAsync() => ExecuteCoreAsync(null, true);
-    private async Task<JumpListApplyResult> ExecuteCoreAsync(JumpListDefinition? definition, bool delete)
-    {
-        if (!OperationLock.Wait(0)) throw new InvalidOperationException("別の Shell 操作が実行中です。");
-        try { return await ExecuteLockedAsync(definition, delete); }
+        if (!OperationLock.Wait(0)) throw new ShellRefusedException(ShellRefusal.ExistingOperationPending);
+        try { RequireConditions(preview: true, null, delete, confirmed: false, settingsValid: true); }
         finally { OperationLock.Release(); }
     }
-    private async Task<JumpListApplyResult> ExecuteLockedAsync(JumpListDefinition? definition, bool delete)
+
+    private void RequireConditions(bool preview, JumpListDefinition? definition, bool delete, bool confirmed, bool settingsValid)
     {
-        gate();
-        if (!delete && (definition is null || definition.AppUserModelId != ShellUpdates.AppId)) throw new InvalidOperationException("AUMID mismatch");
-        CheckOwnerAndJournal();
+#if LAUNCHER_DEVELOPMENT_VM
+        if (JournalExists()) throw new ShellRefusedException(ShellRefusal.ExistingOperationPending);
+        try { (preview ? readOnlyGate : gate)(); }
+        catch (ShellRefusedException) { throw; }
+        catch (Exception) { throw new ShellRefusedException(ShellRefusal.DevelopmentVmNotAuthorized); }
+
+        if (delete && !preview && !confirmed) throw new ShellRefusedException(ShellRefusal.DeleteNotConfirmed);
+        if (!delete && !preview)
+        {
+            if (!settingsValid) throw new ShellRefusedException(ShellRefusal.InvalidConfiguration);
+            if (definition?.AppUserModelId != ShellProfile.AppId)
+                throw new ShellRefusedException(ShellRefusal.AppIdentityMismatch);
+            if (JumpListValidator.Validate(definition).Count != 0)
+                throw new ShellRefusedException(ShellRefusal.InvalidConfiguration);
+            if (!LinksMatchExecutable(definition!, Environment.ProcessPath))
+                throw new ShellRefusedException(ShellRefusal.AppIdentityMismatch);
+        }
+
+        string owner;
+        try { owner = File.ReadAllText(Owner); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw new ShellRefusedException(ShellRefusal.StateUnknown); }
+        if (!Path.IsPathFullyQualified(Environment.ProcessPath ?? "") || owner != ShellProfile.AppId + "|" + Environment.ProcessPath)
+            throw new ShellRefusedException(ShellRefusal.AppIdentityMismatch);
+#elif LAUNCHER_GENERAL
+        _ = InspectGeneral(delete);
+#else
+        throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
+#endif
+    }
+
+#if LAUNCHER_GENERAL
+    private (GeneralShellSetup Setup, GeneralShellOwner Owner) InspectGeneral(bool delete)
+    {
+        CheckDeleteMode(delete);
+        requireUser();
+        using var lease = new GeneralFileLease();
+        var binding = lease.AcquireOperation(settingsPath);
+#if !LAUNCHER_GENERAL_SHELL_TEST
+        GeneralFileLease.RequireNoDeployment(settingsPath);
+#endif
+        var setup = HoldGeneralTargets(lease);
+        var owner = CheckGeneralConditions(setup, binding, delete);
+        VerifyGeneral(lease);
+#if LAUNCHER_GENERAL_SHELL_TEST_DELETE
+        if (delete) TestShellLog.Record("DeleteEligible", new { AppId = ShellProfile.AppId });
+#endif
+        return (setup, owner);
+    }
+
+    internal GeneralShellOwner PrepareDelete()
+    {
+        if (!OperationLock.Wait(0)) throw new ShellRefusedException(ShellRefusal.ExistingOperationPending);
+        try { return InspectGeneral(delete: true).Owner; }
+        finally { OperationLock.Release(); }
+    }
+
+    private static void CheckDeleteMode(bool delete)
+    {
+#if LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_GENERAL_SHELL_TEST_DELETE
+        if (delete) throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
+#endif
+    }
+
+    private GeneralShellSetup HoldGeneralTargets(GeneralFileLease lease)
+    {
+        if (JournalExists()) throw new ShellRefusedException(ShellRefusal.ExistingOperationPending);
+        var setup = InspectSetup();
+        try
+        {
+            if (!setup.Executable.Matches(lease.Hold(setup.Executable.Path)) ||
+                !setup.Shortcut.Matches(lease.Hold(setup.Shortcut.Path)) ||
+                !setup.SettingsDirectory.Matches(lease.Hold(Path.GetDirectoryName(settingsPath)!, directory: true)))
+                throw new ShellRefusedException(ShellRefusal.SetupMismatch);
+            lease.Hold(settingsPath);
+            try { lease.Hold(history.Owner); }
+            catch (Exception ex) when (GeneralShellSetup.IsReadFailure(ex))
+            { throw new ShellRefusedException(ShellRefusal.SetupMismatch); }
+        }
+        catch (Exception ex) when (GeneralShellSetup.IsReadFailure(ex))
+        { throw new ShellRefusedException(ShellRefusal.InvalidConfiguration); }
+        return setup;
+    }
+
+    private static void VerifyGeneral(GeneralFileLease lease)
+    {
+        try { lease.Verify(); }
+        catch (Exception ex) when (GeneralShellSetup.IsReadFailure(ex))
+        { throw new ShellRefusedException(ShellRefusal.StateUnknown); }
+    }
+
+    private GeneralShellSetup InspectSetup()
+    {
+        GeneralShellSetup setup;
+        try { setup = inspectSetup(); }
+        catch (Exception ex) when (GeneralShellSetup.IsReadFailure(ex) || ex is System.Runtime.InteropServices.ExternalException)
+        { throw new ShellRefusedException(ShellRefusal.StateUnknown); }
+        if (!GeneralShellSetup.MatchesAppId(setup.AppId))
+            throw new ShellRefusedException(ShellRefusal.AppIdentityMismatch);
+        return setup;
+    }
+
+    private GeneralShellOwner CheckGeneralConditions(GeneralShellSetup setup, GeneralLockBinding binding, bool delete,
+        JumpListDefinition? definition = null, bool settingsValid = true, string? revision = null)
+    {
+        if (JournalExists()) throw new ShellRefusedException(ShellRefusal.ExistingOperationPending);
+        try
+        {
+            var saved = settings.LoadExisting();
+            var ids = saved.Groups.SelectMany(group => group.Items.Select(item => item.Id)).ToArray();
+            if ((!settingsValid && !delete) || ids.Distinct().Count() != ids.Length)
+                throw new ShellRefusedException(ShellRefusal.InvalidConfiguration);
+            if (revision is not null) settings.RequireRevision(revision);
+        }
+        catch (Exception ex) when (GeneralShellSetup.IsReadFailure(ex))
+        { throw new ShellRefusedException(ShellRefusal.InvalidConfiguration); }
+
+        if (definition is not null)
+        {
+            if (JumpListValidator.Validate(definition).Count != 0)
+                throw new ShellRefusedException(ShellRefusal.InvalidConfiguration);
+            if (!LinksMatchExecutable(definition, setup.Executable.Path))
+                throw new ShellRefusedException(ShellRefusal.AppIdentityMismatch);
+        }
+        var owner = history.RequireOwner(setup, binding);
+        if (delete && owner.SuccessfulUpdate is null)
+            throw new ShellRefusedException(ShellRefusal.SuccessfulUpdateRequired);
+        return owner;
+    }
+
+    private async Task<JumpListApplyResult> ExecuteGeneralOperationAsync(JumpListDefinition? definition,
+        bool delete, bool confirmed, bool settingsValid, string? revision, GeneralShellOwner? confirmation)
+    {
+        CheckDeleteMode(delete);
+        requireUser();
+        if (delete && !confirmed) throw new ShellRefusedException(ShellRefusal.DeleteNotConfirmed);
+        if (!delete && !GeneralShellSetup.MatchesAppId(definition?.AppUserModelId))
+            throw new ShellRefusedException(ShellRefusal.AppIdentityMismatch);
+        using var lease = new GeneralFileLease();
+        var binding = lease.AcquireOperation(settingsPath);
+#if !LAUNCHER_GENERAL_SHELL_TEST
+        GeneralFileLease.RequireNoDeployment(settingsPath);
+#endif
+        var setup = HoldGeneralTargets(lease);
+        var owner = CheckGeneralConditions(setup, binding, delete, definition, settingsValid, revision);
+#if !LAUNCHER_GENERAL_SHELL_TEST
+        if (delete && confirmation != owner)
+            throw new ShellRefusedException(ShellRefusal.DeleteNotConfirmed);
+#endif
+        void VerifyTargets()
+        {
+            requireUser();
+            VerifyGeneral(lease);
+            if (!setup.Matches(InspectSetup()) || owner != history.RequireOwner(setup, binding))
+                throw new ShellRefusedException(ShellRefusal.StateUnknown);
+        }
+
+        VerifyTargets();
+        var operation = new GeneralShellOperation(Guid.NewGuid(), delete ? "delete" : "apply", setup);
+#if LAUNCHER_GENERAL_SHELL_TEST_DELETE
+        TestShellLog.Record("OperationStart", new { operation.Id, operation.Operation, setup.AppId, Confirmed = confirmed });
+#endif
         using (var file = new FileStream(Journal, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
-        { JsonSerializer.Serialize(file, new { Operation = delete ? "delete" : "apply", AppId = ShellUpdates.AppId, Executable = Environment.ProcessPath, StartedUtc = DateTimeOffset.UtcNow }); file.Flush(true); }
+        {
+            JsonSerializer.Serialize(file, operation);
+            file.Flush(flushToDisk: true);
+        }
+
+        lease.Hold(Journal);
+        history.RequireJournal(operation);
+        VerifyTargets();
+
+        JumpListApplyResult result;
+        JumpListShutdownResult shutdown;
+#if LAUNCHER_GENERAL_SHELL_TEST_DELETE
+        TestShellLog.Record("JournalFlushed", operation.Id);
+#endif
+        using (var publisher = factory())
+        {
+#if LAUNCHER_GENERAL_SHELL_TEST_DELETE
+            TestShellLog.Record("PublisherCreated", operation.Id);
+#endif
+            try
+            {
+                VerifyTargets();
+                result = delete ? await publisher.DeleteListAsync(ShellProfile.AppId) : await publisher.ApplyAsync(definition!);
+#if LAUNCHER_GENERAL_SHELL_TEST_DELETE
+                TestShellLog.Record("PublisherResult", result);
+#endif
+            }
+            finally
+            {
+                shutdown = await publisher.ShutdownAsync(TimeSpan.FromSeconds(5));
+#if LAUNCHER_GENERAL_SHELL_TEST_DELETE
+                TestShellLog.Record("ShutdownResult", new { Result = shutdown, publisher.State });
+#endif
+            }
+            if (!shutdown.Completed || shutdown.TimedOut || shutdown.DiscardedPendingRequests != 0 ||
+                publisher.State != JumpListPublisherState.Stopped)
+                throw new ShellRefusedException(ShellRefusal.StateUnknown);
+        }
+
+        VerifyTargets();
+        history.RequireJournal(operation);
+        bool applied = result.Succeeded && result.ShellState == JumpListShellState.Applied;
+        bool unchanged = !delete && IsPending(result);
+        if (applied)
+        {
+            // Replacement needs delete sharing. Release only the owner, under the
+            // operation lock, and compare its contents again before replacing it.
+            var ownerFile = lease.Release(history.Owner);
+            history.RecordCompletion(operation, setup, result, shutdown, JumpListPublisherState.Stopped, binding, owner, ownerFile);
+#if LAUNCHER_GENERAL_SHELL_TEST_DELETE
+            TestShellLog.Record("HistoryRecorded", new { operation.Id, SuccessfulUpdate = delete ? (Guid?)null : operation.Id });
+#endif
+        }
+        if (applied || unchanged)
+        {
+            var journalFile = lease.Release(Journal);
+            if (journalFile is null || !journalFile.Matches(GeneralShellSetup.ReadIdentity(Journal, directory: false)))
+                throw new ShellRefusedException(ShellRefusal.StateUnknown);
+            history.RequireJournal(operation);
+            File.Delete(Journal);
+#if LAUNCHER_GENERAL_SHELL_TEST_DELETE
+            TestShellLog.Record("JournalRemoved", operation.Id);
+#endif
+        }
+        // Keep the journal for investigation after any unsuccessful or unresolved attempt.
+        return result;
+    }
+
+#if LAUNCHER_GENERAL_SHELL_TEST_DELETE
+    private sealed class TestShellLog : IJumpListLogSink
+    {
+        public void Write(JumpListLogEntry entry) => Record("ShellInterop", entry);
+
+        internal static void Record(string stage, object data)
+        {
+            try { Console.WriteLine(JsonSerializer.Serialize(new { ProcessId = Environment.ProcessId, Stage = stage, Data = data })); }
+            catch (IOException) { }
+        }
+    }
+#endif
+#endif
+
+#if LAUNCHER_DEVELOPMENT_VM || LAUNCHER_GENERAL
+    private static bool LinksMatchExecutable(JumpListDefinition definition, string? executable)
+    {
+        var links = definition.Tasks.Concat(definition.Categories.SelectMany(category =>
+            category!.Destinations.Select(destination => destination.Link)
+                .Concat(category.TasksFallback?.Select(entry => entry?.Task).OfType<JumpTaskDefinition>() ?? [])));
+        return links.All(link => string.Equals(link!.ApplicationPath, executable, StringComparison.OrdinalIgnoreCase));
+    }
+#endif
+
+#if LAUNCHER_DEVELOPMENT_VM || LAUNCHER_GENERAL
+    private bool JournalExists()
+    {
+        try { File.GetAttributes(Journal); return true; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw new ShellRefusedException(ShellRefusal.StateUnknown); }
+    }
+#endif
+
+    internal Task<JumpListApplyResult> ExecuteAsync(JumpListDefinition definition, bool settingsValid, string? revision = null) =>
+        ExecuteCoreAsync(definition, delete: false, confirmed: false, settingsValid, revision
+#if LAUNCHER_GENERAL
+            , null
+#endif
+        );
+    internal Task<JumpListApplyResult> DeleteAsync(bool confirmed
+#if LAUNCHER_GENERAL
+        , GeneralShellOwner? confirmation = null
+#endif
+    ) => ExecuteCoreAsync(null, delete: true, confirmed, settingsValid: false, revision: null
+#if LAUNCHER_GENERAL
+        , confirmation
+#endif
+    );
+
+    private async Task<JumpListApplyResult> ExecuteCoreAsync(JumpListDefinition? definition, bool delete,
+        bool confirmed, bool settingsValid, string? revision
+#if LAUNCHER_GENERAL
+        , GeneralShellOwner? confirmation
+#endif
+    )
+    {
+        if (!OperationLock.Wait(0)) throw new ShellRefusedException(ShellRefusal.ExistingOperationPending);
+        try
+        {
+#if LAUNCHER_GENERAL
+            return await ExecuteGeneralOperationAsync(definition, delete, confirmed, settingsValid, revision, confirmation);
+#else
+            RequireConditions(preview: false, definition, delete, confirmed, settingsValid);
+#if LAUNCHER_DEVELOPMENT_VM
+            return await ExecuteApprovedAsync(definition, delete);
+#else
+            throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
+#endif
+#endif
+        }
+        finally { OperationLock.Release(); }
+    }
+
+#if LAUNCHER_DEVELOPMENT_VM
+    private async Task<JumpListApplyResult> ExecuteApprovedAsync(JumpListDefinition? definition, bool delete)
+    {
+        using (var file = new FileStream(Journal, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+        { JsonSerializer.Serialize(file, new { Operation = delete ? "delete" : "apply", AppId = ShellProfile.AppId, Executable = Environment.ProcessPath, StartedUtc = DateTimeOffset.UtcNow }); file.Flush(true); }
         IJumpListPublisher? publisher = null; JumpListApplyResult? result = null;
         var failures = new List<Exception>();
         try
         {
             publisher = factory();
-            result = delete ? await publisher.DeleteListAsync(ShellUpdates.AppId) : await publisher.ApplyAsync(definition!);
+            result = delete ? await publisher.DeleteListAsync(ShellProfile.AppId) : await publisher.ApplyAsync(definition!);
             File.WriteAllText(Path.Combine(directoryPath, "last-result.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception ex) { failures.Add(ex); }
@@ -80,6 +413,7 @@ internal sealed class ShellSession
             File.Delete(Journal);
         return result;
     }
+#endif
 
     internal static bool IsPending(JumpListApplyResult result) =>
         result.Status == JumpListApplyStatus.RemovedDestinationsPending &&

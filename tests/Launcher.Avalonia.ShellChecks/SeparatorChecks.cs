@@ -50,7 +50,7 @@ internal static class SeparatorChecks
         await sync.StopAndWaitAsync();
         // Use the actual app synchronization and session path with a fake publisher.
         string shellDir = Path.Combine(folder, "shell"); Directory.CreateDirectory(shellDir);
-        File.WriteAllText(Path.Combine(shellDir, "owner.txt"), ShellUpdates.AppId + "|" + Environment.ProcessPath);
+        File.WriteAllText(Path.Combine(shellDir, "owner.txt"), ShellProfile.AppId + "|" + Environment.ProcessPath);
         int gates = 0; var pubs = new List<FakePublisher>(); bool fail = false;
         var updates = new ShellUpdates(settings, store, _ => {}, () => new ShellSession(shellDir,
             () => { if (!VmGate.Armed) throw new InvalidOperationException(); gates++; },

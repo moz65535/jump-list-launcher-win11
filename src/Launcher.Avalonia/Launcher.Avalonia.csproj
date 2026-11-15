@@ -1,15 +1,49 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="DefineConstants">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(LauncherShellMode)' == 'General'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <CopyDebugSymbolFilesFromPackages>false</CopyDebugSymbolFilesFromPackages>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
-    <Compile Include="..\..\scripts\LauncherShortcut.cs" Link="Deployment\LauncherShortcut.cs" />
     <ProjectReference Include="..\..\..\windows-shell-core-public-candidate\src\ShellInterop.Core\ShellInterop.Core.csproj" />
     <ProjectReference Include="..\..\..\windows-shell-core-public-candidate\src\ShellInterop.JumpList\ShellInterop.JumpList.csproj" />
+    <None Remove="VmGate.local.json" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">
     <EmbeddedResource Include="VmGate.local.json" LogicalName="Launcher.Avalonia.VmGate.local.json"
                       WithCulture="false" Condition="Exists('VmGate.local.json')" />
   </ItemGroup>
+  <ItemGroup Condition="'$(LauncherShellMode)' != 'Disabled'">
+    <Compile Include="..\..\scripts\LauncherShortcut.cs" Link="Deployment\LauncherShortcut.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LauncherShellMode)' != 'DevelopmentVm'">
+    <Compile Remove="VmGate.cs;ShortcutCheck.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LauncherShellMode)' != 'General' and '$(LauncherShellMode)' != 'GeneralShellTest'">
+    <Compile Remove="GeneralShellSetup.cs;GeneralShellHistory.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LauncherShellMode)' == 'GeneralShellTest'">
+    <ProjectReference Update="@(ProjectReference)" AdditionalProperties="Configuration=GeneralShellTest$(Configuration);Optimize=$(Optimize)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LauncherShellMode)' == 'General'">
+    <!-- Keep the fixed dependency projects' PDB paths out of the General binaries. -->
+    <ProjectReference Update="@(ProjectReference)" AdditionalProperties="DebugType=none;DebugSymbols=false;Configuration=General$(Configuration);Optimize=$(Optimize)" />
+  </ItemGroup>
+  <Target Name="ExcludeGeneralDebugSymbols" AfterTargets="ResolvePackageAssets"
+          Condition="'$(LauncherShellMode)' == 'General'">
+    <ItemGroup>
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(Extension)' == '.pdb'" />
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+  <Target Name="RequireVmGateConfiguration" BeforeTargets="PrepareForBuild"
+          Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">
+    <Error Condition="!Exists('VmGate.local.json')" Text="DevelopmentVm requires VmGate.local.json." />
+  </Target>
 </Project>

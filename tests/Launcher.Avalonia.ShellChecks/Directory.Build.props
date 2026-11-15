@@ -1,1 +1,8 @@
-<Project><PropertyGroup><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LauncherShellMode Condition="'$(LauncherShellMode)' == ''">DevelopmentVm</LauncherShellMode>
+  </PropertyGroup>
+  <Import Project="../../src/Launcher.Avalonia/ShellBuildMode.props" />
+</Project>
