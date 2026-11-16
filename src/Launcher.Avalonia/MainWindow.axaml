@@ -57,7 +57,7 @@
                     </Grid>
                     <TextBlock Grid.Row="1" x:Name="itemCount" />
                     <Grid Grid.Row="2" x:Name="itemDropArea" Background="Transparent" DragDrop.AllowDrop="True">
-                        <ListBox x:Name="items" AutomationProperties.Name="アイテム一覧"
+                        <ListBox x:Name="items" SelectionMode="Multiple" AutomationProperties.Name="アイテム一覧"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto" />
                         <StackPanel x:Name="emptyItems" Margin="8" Spacing="8" IsVisible="False"

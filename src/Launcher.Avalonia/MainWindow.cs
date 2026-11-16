@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Selection;
 using Avalonia.Controls.Templates;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -47,7 +49,14 @@ public sealed partial class MainWindow : Window
         createFirstItem.Click += async (_, _) => await AddItem();
         editItem.Click += async (_, _) => await EditItem();
         addSeparator.Click += (_, _) => AddSeparator();
-        deleteItem.Click += async (_, _) => await DeleteItem();
+        deleteItem.Click += async (_, _) => await DeleteSelectedItems();
+        items.KeyDown += async (_, e) =>
+        {
+            if (e.Key != Key.Delete || e.KeyModifiers != KeyModifiers.None ||
+                e.Source is TextBox || !deleteItem.IsEnabled) return;
+            e.Handled = true;
+            await DeleteSelectedItems();
+        };
         runItem.Click += (_, _) => RunItem();
         moveItemUp.Click += (_, _) => MoveItem(-1);
         moveItemDown.Click += (_, _) => MoveItem(1);
@@ -65,12 +74,12 @@ public sealed partial class MainWindow : Window
             wasBusy = !idle;
             bool enabled = Program.ShellMode && idle && !closing;
             RefreshEditorButtons();
-            restoreItem.IsEnabled = enabled && canSave && items.SelectedItem is Item { Kind: "Task" } item &&
+            restoreItem.IsEnabled = enabled && canSave && SingleSelectedItem is { Kind: "Task" } item &&
                 item.JumpListVisibility != JumpListItemVisibility.Visible;
 #if LAUNCHER_GENERAL_SHELL_TEST
             restoreItem.IsEnabled = false;
 #endif
-            if (refreshItems) RefreshItems(items.SelectedItem as Item);
+            if (refreshItems) RefreshItems(items.Selection.SelectedItems.OfType<Item>().ToArray());
             updateShell.IsEnabled = enabled && canSave;
             if (settingsDialog is { } dialog)
             {
@@ -103,7 +112,7 @@ public sealed partial class MainWindow : Window
         RefreshShellButtons();
         restoreItem.Click += async (_, _) =>
         {
-            if (!restoreItem.IsEnabled || groups.SelectedItem is not Group group || items.SelectedItem is not Item item) return;
+            if (!restoreItem.IsEnabled || groups.SelectedItem is not Group group || SingleSelectedItem is not Item item) return;
             await sync.ManualUpdateAsync(group, () => shell.RestoreItemAsync(group, item.Id));
         };
         async Task ShowSettings()
@@ -275,11 +284,18 @@ public sealed partial class MainWindow : Window
         finally { refreshing = false; }
     }
 
-    private void RefreshItems(Item? selected = null)
+    private void RefreshItems(params Item[] selected)
     {
         var group = groups.SelectedItem as Group;
-        items.ItemsSource = group?.Items.OrderBy(i => i.Order).ToArray() ?? [];
-        items.SelectedItem = selected;
+        var ordered = group?.Items.OrderBy(i => i.Order).ToArray() ?? [];
+        items.ItemsSource = ordered;
+        var selectedIds = selected.Select(item => item.Id).ToHashSet();
+        using (items.Selection.BatchUpdate())
+        {
+            items.Selection.Clear();
+            for (int i = 0; i < ordered.Length && selectedIds.Count > 0; i++)
+                if (selectedIds.Remove(ordered[i].Id)) items.Selection.Select(i);
+        }
         itemCount.Text = group is null ? "" : $"アイテム {items.ItemCount} 件";
         emptyItems.IsVisible = items.ItemCount == 0;
         items.IsVisible = !emptyItems.IsVisible;
@@ -290,17 +306,19 @@ public sealed partial class MainWindow : Window
 
     private bool IsEditingAvailable => canSave && !sync.Busy && !shell.IsBusy && !deleting && !closing;
 
+    private Item? SingleSelectedItem => items.Selection.Count == 1 ? items.SelectedItem as Item : null;
+
     private void RefreshEditorButtons()
     {
         var group = groups.SelectedItem as Group;
-        var item = items.SelectedItem as Item;
+        var item = SingleSelectedItem;
         bool editable = IsEditingAvailable;
         bool editableGroup = editable && group is not null;
         createFirstGroup.IsEnabled = addGroup.IsEnabled = editable;
         renameGroup.IsEnabled = deleteGroup.IsEnabled = editableGroup;
         createFirstItem.IsEnabled = addItem.IsEnabled = addSeparator.IsEnabled = editableGroup;
         editItem.IsEnabled = editableGroup && item?.Kind == "Task";
-        deleteItem.IsEnabled = editableGroup && item is not null;
+        deleteItem.IsEnabled = editableGroup && items.Selection.Count > 0;
         runItem.IsEnabled = item?.Kind == "Task";
         moveItemUp.IsEnabled = editable && ItemOrder.CanMove(group, item, -1);
         moveItemDown.IsEnabled = editable && ItemOrder.CanMove(group, item, 1);
@@ -308,7 +326,7 @@ public sealed partial class MainWindow : Window
 
     private void MoveItem(int delta)
     {
-        if (!CanEdit() || groups.SelectedItem is not Group group || items.SelectedItem is not Item item) return;
+        if (!CanEdit() || groups.SelectedItem is not Group group || SingleSelectedItem is not Item item) return;
         try
         {
             if (!ItemOrder.Move(group, item, delta, SaveSettings)) return;
@@ -393,14 +411,14 @@ public sealed partial class MainWindow : Window
     {
         if (!CanEdit() || groups.SelectedItem is not Group group) return;
         Item added;
-        try { added = ItemOrder.InsertSeparator(group, items.SelectedItem as Item, SaveSettings); }
+        try { added = ItemOrder.InsertSeparator(group, SingleSelectedItem, SaveSettings); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         { ShowSaveFailure("設定を保存できません。追加を元に戻し、編集・保存を停止しました: " + ex.Message); RefreshItems(); return; }
         RefreshItems(added); items.ScrollIntoView(added); sync.SelectionChanged(group);
     }
     private async Task EditItem()
     {
-        if (!CanEdit() || groups.SelectedItem is not Group group || items.SelectedItem is not Item item || item.Kind != "Task") return; var dialog = new EditDialog("アイテムを編集", item.Name, item, true);
+        if (!CanEdit() || groups.SelectedItem is not Group group || SingleSelectedItem is not { Kind: "Task" } item) return; var dialog = new EditDialog("アイテムを編集", item.Name, item, true);
         if (!await dialog.ShowDialog<bool>(this) || !CanEdit() || !settings.Groups.Contains(group) || !group.Items.Contains(item)) return;
         var previous = (item.Name, item.Target, item.Arguments, item.WorkingDirectory);
         (item.Name, item.Target, item.Arguments, item.WorkingDirectory) =
@@ -414,19 +432,39 @@ public sealed partial class MainWindow : Window
         ShowError("");
         sync.SelectionChanged(groups.SelectedItem as Group);
     }
-    private async Task DeleteItem()
+    private async Task DeleteSelectedItems()
     {
-        if (!CanEdit() || groups.SelectedItem is not Group group || items.SelectedItem is not Item item) return;
-        if (!await EditDialog.Confirm(this, item.Kind == "Separator" ? "区切り線を削除しますか？" : $"アイテム「{item.Name}」を削除しますか？") || !CanEdit() || !settings.Groups.Contains(group) || !group.Items.Contains(item)) return;
-        try { ItemOrder.Remove(group, item, SaveSettings); }
+        if (!CanEdit() || groups.SelectedItem is not Group group) return;
+        var selected = items.Selection.SelectedItems.OfType<Item>().ToArray();
+        if (selected.Length == 0) return;
+        Guid groupId = group.Id;
+        var itemIds = selected.Select(item => item.Id).ToHashSet();
+        string message = selected.Length > 1 ? $"選択した{selected.Length}件のアイテムを削除しますか？"
+            : selected[0].Kind == "Separator" ? "区切り線を削除しますか？"
+            : $"アイテム「{selected[0].Name}」を削除しますか？";
+        if (!await EditDialog.Confirm(this, message) || !CanEdit() ||
+            !ReferenceEquals(groups.SelectedItem, group) ||
+            !ReferenceEquals(settings.Groups.Find(candidate => candidate.Id == groupId), group) ||
+            !itemIds.SetEquals(items.Selection.SelectedItems.OfType<Item>().Select(item => item.Id))) return;
+
+        try
+        {
+            if (!ItemOrder.Remove(group, itemIds, SaveSettings)) return;
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        { ShowSaveFailure("設定を保存できません。削除を元に戻し、編集・保存を停止しました: " + ex.Message); RefreshItems(item); return; }
-        if (ReferenceEquals(groups.SelectedItem, group)) RefreshItems();
-        sync.SelectionChanged(groups.SelectedItem as Group);
+        {
+            ShowSaveFailure("設定を保存できません。削除を元に戻し、編集・保存を停止しました: " + ex.Message);
+            RefreshItems(selected);
+            return;
+        }
+
+        ShowError("");
+        RefreshItems();
+        sync.SelectionChanged(group);
     }
     private void RunItem()
     {
-        if (items.SelectedItem is not Item item) { ShowError("実行するアイテムを選択してください。"); return; }
+        if (SingleSelectedItem is not { Kind: "Task" } item) return;
         try { ItemLauncher.Start(item); ShowError(""); }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { ShowError("起動できません: " + ex.Message); }
     }

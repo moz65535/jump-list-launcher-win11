@@ -42,5 +42,63 @@ internal static class ItemOrderChecks
         sync.SelectionChanged(group);
         if (applies != 2) throw new Exception("ON reorder sync");
         await sync.StopAndWaitAsync();
+        CheckBatchRemoval(root);
+    }
+
+    private static void CheckBatchRemoval(string root)
+    {
+        var first = new Item { Name = "same", Target = "first.exe", Order = 12 };
+        var survivor = new Item { Name = "same", Target = "different.exe", Order = 8 };
+        var separator = new Item { Kind = "Separator", Order = 8 };
+        var last = new Item { Name = "last", Target = "last.exe", Order = 4 };
+        var group = new Group("Batch") { Items = [first, survivor, separator, last] };
+        var other = new Group("Other")
+        {
+            Items = [new Item { Id = first.Id, Name = "same", Target = "other.exe", Order = 19 }]
+        };
+        var settings = new Settings { Groups = [group, other], SelectedGroupId = group.Id };
+        string path = Path.Combine(root, "batch-delete", "settings.json");
+        var store = new SettingsStore(path);
+        store.Save(settings);
+
+        var before = group.Items.Select(item => (item, item.Order)).ToArray();
+        byte[] saved = File.ReadAllBytes(path);
+        var selectedIds = new HashSet<Guid> { first.Id, separator.Id };
+        int saves = 0;
+        void Save()
+        {
+            saves++;
+            store.Save(settings);
+        }
+
+        if (ItemOrder.Remove(group, new HashSet<Guid>(), Save) ||
+            ItemOrder.Remove(group, new HashSet<Guid> { first.Id, Guid.NewGuid() }, Save) || saves != 0 ||
+            !group.Items.Select(item => (item, item.Order)).SequenceEqual(before))
+            throw new Exception("empty or stale selection changed the group");
+
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            try
+            {
+                ItemOrder.Remove(group, selectedIds, Save);
+                throw new Exception("batch deletion succeeded while the settings file was locked");
+            }
+            catch (IOException) { }
+        }
+        if (saves != 1 || !group.Items.Select(item => (item, item.Order)).SequenceEqual(before) ||
+            !File.ReadAllBytes(path).SequenceEqual(saved))
+            throw new Exception("failed batch deletion did not restore every item and order");
+
+        saves = 0;
+        if (!ItemOrder.Remove(group, selectedIds, Save) || saves != 1)
+            throw new Exception("batch deletion was not saved once");
+        var loaded = store.LoadExisting();
+        if (loaded.SelectedGroupId != group.Id ||
+            !loaded.Groups[0].Items.OrderBy(item => item.Order).Select(item => (item.Id, item.Order))
+                .SequenceEqual([(last.Id, 0), (survivor.Id, 1)]) ||
+            loaded.Groups[1].Items.Single() is not { Name: "same", Target: "other.exe", Order: 19 } otherItem ||
+            otherItem.Id != first.Id)
+            throw new Exception("batch removed the wrong items or changed another group");
+        Console.WriteLine("PASS: batch deletion by ID, stale selection, one save, locked-file rollback and group isolation");
     }
 }

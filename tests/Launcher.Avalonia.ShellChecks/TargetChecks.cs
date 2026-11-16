@@ -13,10 +13,17 @@ internal static class TargetChecks
         }
 
         string exe = MakeFile("test app.exe");
-        string link = MakeFile("app.lnk");
-        string url = MakeFile("game.url");
+        string link = Path.Combine(folder, "Test shortcut.lnk");
+        string url = Path.Combine(folder, "Test internet shortcut.url");
+        CreateWindowsShortcut(link, Environment.ProcessPath!);
+        File.WriteAllText(url, "[InternetShortcut]\r\nURL=https://example.invalid/\r\n");
+        string linkName = CheckShellName(link);
+        string urlName = CheckShellName(url);
+        Require(ItemRegistration.GetShortcutName(Path.Combine(folder, "missing", "Fallback.URL")) == "Fallback",
+            "missing shell item did not use the filename without the extension");
+        Require(ItemRegistration.GetShortcutName(new Uri(url).AbsoluteUri) == urlName, "file URI shortcut name");
         string doc = MakeFile("test file.txt");
-        var folderWithExtension = Directory.CreateDirectory(Path.Combine(folder, "folder.exe")).FullName;
+        var folderWithExtension = Directory.CreateDirectory(Path.Combine(folder, "folder.lnk")).FullName;
         string[] paths = [exe, url, folderWithExtension, link, doc, MakeFile("script.ps1"), MakeFile("script.cmd")];
         const string steam = "steam://rungameid/123";
         const string https = "https://example.invalid/path?q=a%20b&x=y";
@@ -48,15 +55,22 @@ internal static class TargetChecks
         var additions = ItemRegistration.FromDroppedPaths(paths);
         var uriItem = new Item { Name = "Steam URI", Target = steam };
         Require(additions.Select(item => item.Target).SequenceEqual(paths) &&
-            additions[1].Name == "game.url" && additions[2].Name == "folder.exe", "drop order and names");
+            additions[1].Name == urlName && additions[2].Name == "folder.lnk" &&
+            additions[3].Name == linkName && ItemRegistration.FromDroppedPaths([link]).Single().Name == linkName,
+            "single and multiple drops must share shortcut naming and preserve target order");
         Reject<ArgumentException>(() => ItemRegistration.FromDroppedPaths([url, null, link]));
         Reject<IOException>(() => ItemRegistration.Append(group, additions, () => throw new IOException("Injected save failure")));
         Require(group.Items.SequenceEqual([separator]), "batch left behind after save failure");
 
         int saves = 0;
         ItemRegistration.Append(group, [.. additions, uriItem], () => { store.Save(settings); saves++; });
+        Require(saves == 1, "batch was not saved once");
+        additions[1].Name = "User-edited title";
+        store.Save(settings);
         var stored = store.LoadExisting();
-        Require(saves == 1 && stored.SelectedGroupId == group.Id, "batch was not saved once");
+        Require(stored.SelectedGroupId == group.Id &&
+            stored.Groups[0].Items.Single(item => item.Id == additions[1].Id).Name == "User-edited title",
+            "reloading replaced the saved display name or selected group");
         Require(stored.Groups.Single().Items.Select(item => item.Order)
             .SequenceEqual(Enumerable.Range(9, paths.Length + 2)), "batch positions");
         foreach (var registered in additions.Append(uriItem))
@@ -68,6 +82,31 @@ internal static class TargetChecks
         Require(RunItemService.TryRun(additions[1].Id, store)?.Contains(url, StringComparison.Ordinal) == true,
             "a stale shortcut must report its missing path before launching");
         Console.WriteLine("PASS: target validation, Shell open parameters, batch registration, saved item ID and missing shortcut");
+    }
+
+    private static string CheckShellName(string path)
+    {
+        string? shellName = ItemRegistration.ReadShellDisplayName(path);
+        Require(!string.IsNullOrWhiteSpace(shellName) && ItemRegistration.GetShortcutName(path) == shellName,
+            "failed to obtain the real Windows Shell display name for " + Path.GetExtension(path));
+        Console.WriteLine($"PASS: Windows Shell {Path.GetExtension(path)} name = {shellName}");
+        return shellName!;
+    }
+
+    private static void CreateWindowsShortcut(string path, string target)
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!)!;
+        try
+        {
+            dynamic shortcut = shell.CreateShortcut(path);
+            try
+            {
+                shortcut.TargetPath = target;
+                shortcut.Save();
+            }
+            finally { System.Runtime.InteropServices.Marshal.ReleaseComObject(shortcut); }
+        }
+        finally { System.Runtime.InteropServices.Marshal.ReleaseComObject(shell); }
     }
 
     private static void Require(bool condition, string message)

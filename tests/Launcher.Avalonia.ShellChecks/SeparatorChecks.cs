@@ -25,12 +25,13 @@ internal static class SeparatorChecks
         if (!ItemOrder.Move(group, separator, 1, () => store.Save(settings))) throw new Exception("move separator down");
         var adjacent = ItemOrder.InsertSeparator(group, separator, () => store.Save(settings));
         if (!group.Items.OrderBy(i => i.Order).Select(i => i.Kind).SequenceEqual(new[] { "Task", "Separator", "Separator", "Task" })) throw new Exception("adjacent");
-        try { ItemOrder.Remove(group, separator, () => throw new IOException("test")); throw new Exception("remove failure ignored"); } catch (IOException) { }
+        try { ItemOrder.Remove(group, new HashSet<Guid> { separator.Id }, () => throw new IOException("test")); throw new Exception("remove failure ignored"); } catch (IOException) { }
         if (!group.Items.Contains(separator) || group.Items.OrderBy(i => i.Order).ElementAt(1) != separator) throw new Exception("remove rollback");
         var before = group.Items.Select(i => (i.Id, i.Order)).ToArray();
         try { ItemOrder.InsertSeparator(group, one, () => throw new IOException("test")); throw new Exception("insert failure ignored"); } catch (IOException) { }
         if (!group.Items.Select(i => (i.Id, i.Order)).SequenceEqual(before)) throw new Exception("insert rollback");
-        ItemOrder.Remove(group, separator, () => store.Save(settings));
+        if (!ItemOrder.Remove(group, new HashSet<Guid> { separator.Id }, () => store.Save(settings)))
+            throw new Exception("single separator was not deleted");
         if (store.LoadExisting().Groups[0].Items.Any(i => i.Id == separator.Id) || group.Items.OrderBy(i => i.Order).Select(i => i.Order).Where((v, i) => v != i).Any()) throw new Exception("delete persistence");
         try { RunItemService.Resolve(settings, adjacent.Id); throw new Exception("separator executable"); } catch (InvalidDataException) { }
         try { ItemLauncher.Start(adjacent); throw new Exception("separator launched"); } catch (InvalidOperationException) { }

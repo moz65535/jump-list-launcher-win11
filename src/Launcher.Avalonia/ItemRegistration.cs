@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Launcher.AvaloniaApp;
 
 internal static class ItemRegistration
@@ -8,11 +10,79 @@ internal static class ItemRegistration
         {
             if (path is null || !Path.IsPathFullyQualified(path))
                 throw new ArgumentException("ファイルまたはフォルダーのパスを取得できません。");
-            string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+            string name = GetShortcutName(path) ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
             if (string.IsNullOrWhiteSpace(name)) name = path;
             ItemLauncher.CreateStartInfo(name, path, null, null);
             return new Item { Name = name, Target = path };
         }).ToArray();
+    }
+
+    internal static string? GetShortcutName(string target)
+    {
+        string path = target;
+        if (!Path.IsPathFullyQualified(path))
+        {
+            if (!Uri.TryCreate(target, UriKind.Absolute, out var uri) || !uri.IsFile ||
+                !uri.IsWellFormedOriginalString() || !Path.IsPathFullyQualified(uri.LocalPath)) return null;
+            path = uri.LocalPath;
+        }
+
+        string extension = Path.GetExtension(path);
+        if ((!extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase) &&
+             !extension.Equals(".url", StringComparison.OrdinalIgnoreCase)) || Directory.Exists(path)) return null;
+
+        string? displayName = ReadShellDisplayName(path);
+        if (!string.IsNullOrWhiteSpace(displayName) && !displayName.Any(char.IsControl))
+            return displayName.Trim();
+
+        string fallback = Path.GetFileNameWithoutExtension(path);
+        return string.IsNullOrWhiteSpace(fallback) ? Path.GetFileName(path) : fallback;
+    }
+
+    internal static string? ReadShellDisplayName(string path)
+    {
+        if (!OperatingSystem.IsWindows() || path.Any(char.IsControl) || path.Contains('"')) return null;
+
+        const uint normalDisplay = 0; // SIGDN_NORMALDISPLAY
+        IShellItem? item = null;
+        try
+        {
+            Guid iid = typeof(IShellItem).GUID;
+            return SHCreateItemFromParsingName(path, IntPtr.Zero, in iid, out item) >= 0 && item is not null
+                ? ReadShellItemName(item, normalDisplay)
+                : null;
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (item is not null) Marshal.ReleaseComObject(item);
+        }
+    }
+
+    internal static string? ReadShellItemName(IShellItem item, uint format)
+    {
+        IntPtr name = IntPtr.Zero;
+        try
+        {
+            return item.GetDisplayName(format, out name) >= 0 ? Marshal.PtrToStringUni(name) : null;
+        }
+        finally { Marshal.FreeCoTaskMem(name); }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SHCreateItemFromParsingName(string path, IntPtr bindContext, in Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out IShellItem? item);
+
+    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IShellItem
+    {
+        // Slots preceding GetDisplayName in the native IShellItem vtable.
+        [PreserveSig] int BindToHandler(IntPtr bindContext, in Guid handler, in Guid iid, out IntPtr result);
+        [PreserveSig] int GetParent(out IntPtr parent);
+        [PreserveSig] int GetDisplayName(uint format, out IntPtr name);
     }
 
     internal static void Append(Group group, Item[] additions, Action save)

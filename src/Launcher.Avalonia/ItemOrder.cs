@@ -45,18 +45,29 @@ internal static class ItemOrder
         catch { group.Items.Remove(separator); foreach (var e in original) e.Item.Order = e.Order; throw; }
     }
 
-    internal static void Remove(Group group, Item item, Action save)
+    internal static bool Remove(Group group, IReadOnlySet<Guid> itemIds, Action save)
     {
-        int originalIndex = group.Items.IndexOf(item);
-        if (originalIndex < 0) throw new InvalidOperationException("Item is not in the group.");
-        var original = group.Items.Select(i => (Item: i, i.Order)).ToArray();
-        group.Items.RemoveAt(originalIndex);
+        if (itemIds.Count == 0 || group.Items.Count(item => itemIds.Contains(item.Id)) != itemIds.Count)
+            return false;
+
+        var original = group.Items.Select(item => (Item: item, item.Order)).ToArray();
+        var remaining = group.Items.Where(item => !itemIds.Contains(item.Id)).OrderBy(item => item.Order).ToArray();
         try
         {
-            var ordered = group.Items.OrderBy(i => i.Order).ToArray();
-            for (int i = 0; i < ordered.Length; i++) ordered[i].Order = i;
+            group.Items.RemoveAll(item => itemIds.Contains(item.Id));
+            for (int i = 0; i < remaining.Length; i++) remaining[i].Order = i;
             save();
+            return true;
         }
-        catch { group.Items.Insert(originalIndex, item); foreach (var e in original) e.Item.Order = e.Order; throw; }
+        catch
+        {
+            group.Items.Clear();
+            foreach (var entry in original)
+            {
+                entry.Item.Order = entry.Order;
+                group.Items.Add(entry.Item);
+            }
+            throw;
+        }
     }
 }

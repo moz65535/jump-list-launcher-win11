@@ -9,12 +9,15 @@ internal sealed class EditDialog : Window
     private readonly TextBox name = new(); private readonly TextBox target = new();
     private readonly TextBox arguments = new(); private readonly TextBox directory = new();
     private readonly TextBlock error = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly bool addingItem;
+    private string? suggestedName, suggestedTarget;
     internal string NameValue => name.Text?.Trim() ?? "";
     internal string TargetValue => target.Text?.Trim() ?? "";
     internal string ArgumentsValue => arguments.Text ?? "";
     internal string DirectoryValue => directory.Text?.Trim() ?? "";
     internal EditDialog(string title, string initialName, Item? item = null, bool isItem = false, bool selectInitialName = false)
     {
+        addingItem = isItem && item is null;
         Title = title; Width = 560; SizeToContent = SizeToContent.Height; CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner; name.Text = initialName;
         if (selectInitialName)
@@ -44,7 +47,12 @@ internal sealed class EditDialog : Window
                 if (isItem)
                 {
                     var input = ExecutableInput.Parse(target.Text, arguments.Text);
-                    ItemLauncher.CreateStartInfo(NameValue, input.Target, input.Arguments, DirectoryValue);
+                    string displayName = NameValue;
+                    if (addingItem && CanSuggestName() &&
+                        (displayName.Length == 0 || input.Target != suggestedTarget))
+                        displayName = ItemRegistration.GetShortcutName(input.Target) ?? "";
+                    ItemLauncher.CreateStartInfo(displayName, input.Target, input.Arguments, DirectoryValue);
+                    name.Text = displayName;
                     target.Text = input.Target;
                     arguments.Text = input.Arguments;
                 }
@@ -60,17 +68,34 @@ internal sealed class EditDialog : Window
         panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { ok, cancel } }); Content = panel;
     }
 
+    private bool CanSuggestName() => NameValue.Length == 0 || NameValue == suggestedName;
+
     private async Task PickTarget(bool folder)
     {
         try
         {
-            IStorageItem? selected = folder
-                ? (await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "フォルダーを選択" })).FirstOrDefault()
-                : (await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "ファイルを選択" })).FirstOrDefault();
-            if (selected is null) return;
-            if (selected.TryGetLocalPath() is { } path)
+            string? path;
+            if (!folder)
+            {
+                path = await WindowsFilePicker.PickAsync(TryGetPlatformHandle()?.Handle ?? IntPtr.Zero);
+                if (path is null) return;
+            }
+            else
+            {
+                var selected = (await StorageProvider.OpenFolderPickerAsync(
+                    new FolderPickerOpenOptions { Title = "フォルダーを選択" })).FirstOrDefault();
+                if (selected is null) return;
+                path = selected.TryGetLocalPath();
+            }
+            if (path is not null)
             {
                 target.Text = path;
+                if (addingItem && CanSuggestName())
+                {
+                    suggestedTarget = path;
+                    suggestedName = folder ? null : ItemRegistration.GetShortcutName(path);
+                    name.Text = suggestedName ?? "";
+                }
                 error.Text = "";
             }
             else error.Text = "ファイルシステム上のパスを持つ対象を選択してください。";
