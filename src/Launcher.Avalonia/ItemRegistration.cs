@@ -4,17 +4,69 @@ namespace Launcher.AvaloniaApp;
 
 internal static class ItemRegistration
 {
-    internal static Item[] FromDroppedPaths(IEnumerable<string?> paths)
+    internal static Item[] FromDroppedPaths(IEnumerable<string?> paths) => paths.Select(FromDroppedPath).ToArray();
+
+    internal static Item FromDroppedPath(string? path) => FromDroppedPath(path, null);
+
+    internal static Item FromDroppedPath(string? path, string? shellName)
     {
-        return paths.Select(path =>
-        {
-            if (path is null || !Path.IsPathFullyQualified(path))
-                throw new ArgumentException("ファイルまたはフォルダーのパスを取得できません。");
-            string name = GetShortcutName(path) ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-            if (string.IsNullOrWhiteSpace(name)) name = path;
+        if (path is null || !Path.IsPathFullyQualified(path))
+            throw new ArgumentException("ファイルまたはフォルダーのパスを取得できません。");
+        string? name = GetDriveName(path) ?? shellName ?? GetShortcutName(path) ??
+            Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        if (string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl)) name = path;
+        // An enumerated network share can be registered before the user has access to it.
+        // ItemLauncher still validates access when opening the share.
+        if (!ItemLauncher.IsNetworkRoot(path))
             ItemLauncher.CreateStartInfo(name, path, null, null);
-            return new Item { Name = name, Target = path };
-        }).ToArray();
+        return new Item { Name = name, Target = path };
+    }
+
+    private static string? GetDriveName(string path)
+    {
+        if (!OperatingSystem.IsWindows() || !ItemLauncher.IsDriveLetterRoot(path)) return null;
+        string letter = path[..2].ToUpperInvariant();
+        var drive = new DriveInfo(letter);
+        DriveType type = drive.DriveType;
+
+        // A mapped drive has a share name in the Shell. Avoid asking the remote
+        // volume for a label just to assign the initial display name.
+        if (type is DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram)
+        {
+            try
+            {
+                if (drive.IsReady)
+                {
+                    string label = drive.VolumeLabel;
+                    if (!string.IsNullOrWhiteSpace(label) && !label.Any(char.IsControl))
+                        return $"{label}({letter})";
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Media can be removed between the readiness and label checks.
+            }
+        }
+
+        if (type == DriveType.Fixed) return $"ローカルディスク({letter})";
+
+        // Use the Shell's more specific name for USB, card readers and optical drives.
+        string? shellName = ReadShellDisplayName(path);
+        if (!string.IsNullOrWhiteSpace(shellName) && !shellName.Any(char.IsControl))
+        {
+            if (type == DriveType.Removable && shellName == $"USB ドライブ ({letter})")
+                return $"USBドライブ({letter})";
+            return shellName;
+        }
+
+        return type switch
+        {
+            DriveType.Removable => $"リムーバブルドライブ({letter})",
+            DriveType.CDRom => $"光学ドライブ({letter})",
+            DriveType.Network => $"ネットワークドライブ({letter})",
+            DriveType.Ram => $"RAMディスク({letter})",
+            _ => null
+        };
     }
 
     internal static string? GetShortcutName(string target)

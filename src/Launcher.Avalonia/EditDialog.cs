@@ -24,7 +24,11 @@ internal sealed class EditDialog : Window
             Opened += (_, _) => { name.Focus(); name.SelectAll(); };
         var panel = new StackPanel { Margin = new Thickness(20), Spacing = 8 };
         panel.Children.Add(new TextBlock { Text = "表示名" }); panel.Children.Add(name);
-        if (isItem)
+        if (item?.ShellParsingName is { } shellName)
+        {
+            panel.Children.Add(new TextBlock { Text = "Windows Shell: " + shellName, TextWrapping = TextWrapping.Wrap });
+        }
+        else if (isItem)
         {
             target.Text = item?.Target ?? ""; arguments.Text = item?.Arguments ?? ""; directory.Text = item?.WorkingDirectory ?? "";
             panel.Children.Add(new TextBlock { Text = "起動対象（ファイル・フォルダーの絶対パス、または URI）" });
@@ -44,7 +48,7 @@ internal sealed class EditDialog : Window
         {
             try
             {
-                if (isItem)
+                if (isItem && item?.ShellParsingName is null)
                 {
                     var input = ExecutableInput.Parse(target.Text, arguments.Text);
                     string displayName = NameValue;

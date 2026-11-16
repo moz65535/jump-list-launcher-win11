@@ -220,7 +220,9 @@ internal sealed class ShellUpdates
     {
         LastApplyResult = null;
         CategoryDeferredForSeparators = false;
-        var result = await sessionFactory().ExecuteAsync(plan.Definition, canUseSettings(), plan.Revision);
+        var definition = plan.IconTargets.Count == 0 ? plan.Definition
+            : await Task.Run(() => WithItemIcons(plan.Definition, plan.IconTargets));
+        var result = await sessionFactory().ExecuteAsync(definition, canUseSettings(), plan.Revision);
         LastApplyResult = result;
         CategoryDeferredForSeparators = plan.CategoryDeferredForSeparators;
         LastCategoryCount = plan.Definition.Categories.Count;
@@ -313,7 +315,8 @@ internal sealed class ShellUpdates
     }
 
     private const int MaxGroupItems = JumpListValidator.MaxTasks - 3;
-    private sealed record ApplyPlan(JumpListDefinition Definition, bool CategoryDeferredForSeparators, string? Revision = null);
+    private sealed record ApplyPlan(JumpListDefinition Definition, bool CategoryDeferredForSeparators,
+        Dictionary<string, (string Target, string? ShellName)> IconTargets, string? Revision = null);
 
     private static string Key(Guid id) => id.ToString("N");
     private static string RunArguments(Guid id) => "--run-item " + Key(id);
@@ -337,14 +340,14 @@ internal sealed class ShellUpdates
                 mode, group?.Id, group?.Name,
                 Category = mode == LauncherDisplayMode.CustomCategory && group is not null && !HasSeparator(group)
                     ? group.CategoryDisplayName : null,
-                Items = group?.Items.OrderBy(i => i.Order).Select(i => new { i.Id, i.Kind, i.Name })
+                Items = group?.Items.OrderBy(i => i.Order).Select(i => new { i.Id, i.Kind, i.Name, i.Target, i.ShellParsingName })
             }), null);
 
         // Selection only affects the fallback. Keep the primary key stable while browsing groups.
         var groups = settings.Groups.OrderBy(g => g.Order).Select(g => new
         {
             g.Id, g.Name,
-            Items = g.Items.Where(i => i.Kind != "Separator").OrderBy(i => i.Order).Select(i => new { i.Id, i.Name })
+            Items = g.Items.Where(i => i.Kind != "Separator").OrderBy(i => i.Order).Select(i => new { i.Id, i.Name, i.Target, i.ShellParsingName })
         });
         return (JsonSerializer.Serialize(new { mode, groups }), group?.Id);
     }
@@ -391,7 +394,14 @@ internal sealed class ShellUpdates
                 if (!excluded.Contains(Key(item.Id))) yield return item;
             }
         }
-        JumpTaskDefinition ItemLink(Item item) => Link(item.Name, RunArguments(item.Id));
+        var iconTargets = new Dictionary<string, (string Target, string? ShellName)>(StringComparer.Ordinal);
+        JumpTaskDefinition ItemLink(Item item)
+        {
+            string arguments = RunArguments(item.Id);
+            if (item.ShellParsingName is not null || ShellIcons.FileTarget(item.Target) is not null)
+                iconTargets[arguments] = (item.Target, item.ShellParsingName);
+            return Link(item.Name, arguments);
+        }
 
         var categories = new List<JumpCategoryDefinition>();
         if (deferCategory || (!multiple && categoryGroups.Length == 0))
@@ -441,6 +451,35 @@ internal sealed class ShellUpdates
         var definition = multiple
             ? JumpListDefinition.FromEntriesWithCategories(ShellProfile.AppId, entries, categories, tracking)
             : JumpListDefinition.FromEntries(ShellProfile.AppId, entries, categories.SingleOrDefault(), tracking);
-        return new(definition, deferCategory);
+        return new(definition, deferCategory, iconTargets);
+    }
+
+    internal static JumpListDefinition WithItemIcons(JumpListDefinition definition,
+        IReadOnlyDictionary<string, (string Target, string? ShellName)> targets)
+    {
+        var icons = new Dictionary<string, (string Path, int Index)>(StringComparer.Ordinal);
+        var resources = new Dictionary<(string Target, string? ShellName), (string Path, int Index)?>();
+        foreach (var (arguments, target) in targets)
+        {
+            if (!resources.TryGetValue(target, out var location))
+                resources[target] = location = ShellIcons.JumpListLocation(target.Target, target.ShellName);
+            if (location is { } icon) icons.Add(arguments, icon);
+        }
+        if (icons.Count == 0) return definition;
+
+        JumpTaskDefinition UpdateLink(JumpTaskDefinition link) => icons.TryGetValue(link.Arguments, out var icon)
+            ? link with { IconResourcePath = icon.Path, IconResourceIndex = icon.Index } : link;
+
+        JumpListEntry? UpdateEntry(JumpListEntry? entry) => entry?.Task is not { } old ? entry :
+            entry.Key is { } key ? JumpListEntry.ForKeyedTask(key, UpdateLink(old)) : JumpListEntry.ForTask(UpdateLink(old));
+
+        var updated = JumpListDefinition.FromEntriesWithCategories(definition.AppUserModelId,
+            definition.Entries.Select(UpdateEntry), definition.Categories.Select(category => category is null ? null : category with
+            {
+                Destinations = category.Destinations.Select(d => d with { Link = UpdateLink(d.Link) }).ToArray(),
+                TasksFallback = category.TasksFallback?.Select(UpdateEntry).ToArray()
+            }), definition.RemovedDestinationTracking);
+        // Preserve the already validated list if a resource path isn't accepted by ShellInterop.
+        return JumpListValidator.Validate(updated).Count == 0 ? updated : definition;
     }
 }

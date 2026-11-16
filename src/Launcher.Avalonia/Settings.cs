@@ -14,6 +14,8 @@ public sealed class Item
     public string Kind { get; set; } = "Task";
     public string Name { get; set; } = "";
     public string Target { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ShellParsingName { get; set; }
     public string Arguments { get; set; } = "";
     public string WorkingDirectory { get; set; } = "";
     public int Order { get; set; }
@@ -148,7 +150,10 @@ internal sealed class SettingsStore(string path)
         if (!Enum.IsDefined(result.DisplayMode) || result.Groups is null ||
             result.Groups.Any(g => g is null || g.Id == Guid.Empty || string.IsNullOrWhiteSpace(g.Name) || g.Items is null ||
             g.Items.Any(i => i is null || i.Id == Guid.Empty || !Enum.IsDefined(i.JumpListVisibility) || (i.Kind != "Task" && i.Kind != "Separator") ||
-                (i.Kind == "Task" && (string.IsNullOrWhiteSpace(i.Name) || string.IsNullOrWhiteSpace(i.Target) || i.Arguments is null || i.WorkingDirectory is null))) ||
+                (i.ShellParsingName is not null && (i.Kind != "Task" || !ShellFolder.IsSupported(i.ShellParsingName) ||
+                    i.Target != "" || i.Arguments != "" || i.WorkingDirectory != "")) ||
+                (i.Kind == "Task" && (string.IsNullOrWhiteSpace(i.Name) || i.Arguments is null || i.WorkingDirectory is null ||
+                    (i.ShellParsingName is null && string.IsNullOrWhiteSpace(i.Target))))) ||
             g.Items.Select(i => i.Id).Distinct().Count() != g.Items.Count) ||
             result.Groups.Select(g => g.Id).Distinct().Count() != result.Groups.Count)
             throw new InvalidDataException("設定の構造が不正です。");

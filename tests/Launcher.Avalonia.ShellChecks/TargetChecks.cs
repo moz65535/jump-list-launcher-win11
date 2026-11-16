@@ -15,7 +15,8 @@ internal static class TargetChecks
         string exe = MakeFile("test app.exe");
         string link = Path.Combine(folder, "Test shortcut.lnk");
         string url = Path.Combine(folder, "Test internet shortcut.url");
-        CreateWindowsShortcut(link, Environment.ProcessPath!);
+        string linkIcon = Path.Combine(Environment.SystemDirectory, "shell32.dll");
+        CreateWindowsShortcut(link, Environment.ProcessPath!, linkIcon);
         File.WriteAllText(url, "[InternetShortcut]\r\nURL=https://example.invalid/\r\n");
         string linkName = CheckShellName(link);
         string urlName = CheckShellName(url);
@@ -78,6 +79,8 @@ internal static class TargetChecks
             var resolved = RunItemService.Resolve(stored, registered.Id);
             Require(resolved.Target == registered.Target, "JumpList item ID resolved a different target");
         }
+        ShellFolderChecks.CheckFileIcons(link, linkIcon, url, doc, folder);
+        ShellFolderChecks.Run(folder, doc);
         File.Delete(url);
         Require(RunItemService.TryRun(additions[1].Id, store)?.Contains(url, StringComparison.Ordinal) == true,
             "a stale shortcut must report its missing path before launching");
@@ -93,7 +96,7 @@ internal static class TargetChecks
         return shellName!;
     }
 
-    private static void CreateWindowsShortcut(string path, string target)
+    private static void CreateWindowsShortcut(string path, string target, string iconPath)
     {
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!)!;
         try
@@ -102,6 +105,7 @@ internal static class TargetChecks
             try
             {
                 shortcut.TargetPath = target;
+                shortcut.IconLocation = iconPath + ",0";
                 shortcut.Save();
             }
             finally { System.Runtime.InteropServices.Marshal.ReleaseComObject(shortcut); }
