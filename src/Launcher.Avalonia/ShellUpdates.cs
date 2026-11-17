@@ -462,7 +462,11 @@ internal sealed class ShellUpdates
         foreach (var (arguments, target) in targets)
         {
             if (!resources.TryGetValue(target, out var location))
+            {
                 resources[target] = location = ShellIcons.JumpListLocation(target.Target, target.ShellName);
+                if (location is null)
+                    System.Diagnostics.Trace.TraceWarning($"JumpList icon resource unavailable for {arguments}; using the launcher icon.");
+            }
             if (location is { } icon) icons.Add(arguments, icon);
         }
         if (icons.Count == 0) return definition;

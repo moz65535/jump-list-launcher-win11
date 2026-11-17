@@ -84,8 +84,9 @@ internal static class ShellIcons
                 if (!ShellFolder.TryResolve(shellParsingName, out nint pidl)) return null;
                 try
                 {
-                    return GetPidlInfo(pidl, 0, out var info, InfoSize, Pidl | Icon | IconLocation) != 0
-                        ? ValidateLocation(info) : ReleaseAndSkip(info);
+                    // SHGFI_ICON would put a system image-list index in iIcon.
+                    return GetPidlInfo(pidl, 0, out var info, InfoSize, Pidl | IconLocation) != 0
+                        ? VerifyLocation(info.DisplayName, info.IconIndex) : null;
                 }
                 finally { Marshal.FreeCoTaskMem(pidl); }
             }
@@ -109,8 +110,8 @@ internal static class ShellIcons
 
             // Ask the icon handler for a resource location (e.g. a custom .lnk or folder icon).
             // Some handlers return an opaque token rather than a redisplayable file.
-            return GetPathInfo(path, 0, out var fileInfo, InfoSize, Icon | IconLocation) != 0
-                ? ValidateLocation(fileInfo) : ReleaseAndSkip(fileInfo);
+            return GetPathInfo(path, 0, out var fileInfo, InfoSize, IconLocation) != 0
+                ? VerifyLocation(fileInfo.DisplayName, fileInfo.IconIndex) : null;
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or COMException or NotSupportedException)
         { return null; }
@@ -120,18 +121,6 @@ internal static class ShellIcons
     {
         if (!ItemLauncher.IsNetworkRoot(path)) return null;
         return ItemLauncher.IsNetworkRoot(path, includeShare: false) ? StockServer : StockServerShare;
-    }
-
-    private static (string Path, int Index)? ValidateLocation(FileInfoNative info)
-    {
-        if (info.Icon != 0) DestroyIcon(info.Icon);
-        return VerifyLocation(info.DisplayName, info.IconIndex);
-    }
-
-    private static (string Path, int Index)? ReleaseAndSkip(FileInfoNative info)
-    {
-        if (info.Icon != 0) DestroyIcon(info.Icon);
-        return null;
     }
 
     private static (string Path, int Index)? VerifyLocation(string? path, int index)
