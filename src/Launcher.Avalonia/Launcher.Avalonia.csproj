@@ -11,8 +11,8 @@
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
-    <ProjectReference Include="..\..\..\windows-shell-core-public-candidate\src\ShellInterop.Core\ShellInterop.Core.csproj" />
-    <ProjectReference Include="..\..\..\windows-shell-core-public-candidate\src\ShellInterop.JumpList\ShellInterop.JumpList.csproj" />
+    <PackageReference Include="ShellInterop.Core" Version="[0.2.0-preview.1]" />
+    <PackageReference Include="ShellInterop.JumpList" Version="[0.2.0-preview.1]" />
     <None Remove="VmGate.local.json" />
   </ItemGroup>
   <ItemGroup Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">
@@ -27,13 +27,6 @@
   </ItemGroup>
   <ItemGroup Condition="'$(LauncherShellMode)' != 'General' and '$(LauncherShellMode)' != 'GeneralShellTest'">
     <Compile Remove="GeneralShellSetup.cs;GeneralShellHistory.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' == 'GeneralShellTest'">
-    <ProjectReference Update="@(ProjectReference)" AdditionalProperties="Configuration=GeneralShellTest$(Configuration);Optimize=$(Optimize)" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' == 'General'">
-    <!-- Keep the fixed dependency projects' PDB paths out of the General binaries. -->
-    <ProjectReference Update="@(ProjectReference)" AdditionalProperties="DebugType=none;DebugSymbols=false;Configuration=General$(Configuration);Optimize=$(Optimize)" />
   </ItemGroup>
   <Target Name="ExcludeGeneralDebugSymbols" AfterTargets="ResolvePackageAssets"
           Condition="'$(LauncherShellMode)' == 'General'">

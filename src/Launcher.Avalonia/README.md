@@ -1,6 +1,6 @@
 # Launcher.Avalonia
 
-開発時は、このリポジトリと `windows-shell-core-public-candidate` を同じ親ディレクトリに配置します。Core と新しい ShellInterop.JumpList の両方を参照します。ProjectReference は開発用の相対参照であり、配布方式ではありません。
+Avalonia と ShellChecks は NuGet.org の `ShellInterop.Core` と `ShellInterop.JumpList` を参照します。どちらも `0.2.0-preview.1` に固定しています。
 
 ローカルの Directory.Build.props / targets は、WPF 版のチャネル設定や出力先・ネイティブヘルパーのターゲットを継承しないためのものです。
 
@@ -14,7 +14,9 @@
 
 General の専用リンク仕様は、現在のユーザーの Programs フォルダーにある `JumpList Launcher Avalonia.lnk`、上記 AUMID、現在の Launcher EXE、空の引数、EXE の親ディレクトリを作業ディレクトリとする構成です。アプリはリンクを読み取りで照合します。正式 EXE は `%LOCALAPPDATA%\Programs\JumpListLauncher.Avalonia.General\app\Launcher.Avalonia.exe`。通常 General は事前作成された `shell/operation.lock` と、そのファイル・親ディレクトリの実体を記録した version 2 の owner を必要とします。セットアップ手順は `../Launcher.Avalonia.Setup/SETUP.txt` を参照してください。旧 owner の自動移行や未解決 journal の自動削除は行いません。ZIP 更新時は全セッションでアプリを終了してください。
 
-Avalonia の中間・最終出力は `obj/<モード>/` と `bin/<モード>/` に分かれます。General の ShellInterop 参照はデバッグシンボルなしで専用構成にビルドします。ShellChecks の既定は DevelopmentVm の Fake 回帰です。General の確認には ShellChecks のビルドにも `-p:LauncherShellMode=General` を指定します。
+Avalonia の中間・最終出力は `obj/<モード>/` と `bin/<モード>/` に分かれます。ShellChecks の既定は DevelopmentVm の Fake 回帰です。General の確認には ShellChecks のビルドにも `-p:LauncherShellMode=General` を指定します。
+
+General では Launcher 自身のデバッグシンボル生成と、NuGet 依存からの PDB ファイルのコピーを引き続き抑止します。既存の公開 DLL の CodeView 情報に残るビルド時のローカル PDB 絶対パスは、`ShellInterop.Core` と `ShellInterop.JumpList` の `0.2.0-preview.1` に限り許容します。この例外は、他の依存 DLL や将来のバージョンには適用しません（APP-15-NUGET-02）。
 
 ## VM Shell ゲート（APP-10C）
 
@@ -66,9 +68,9 @@ JSON は操作ミスを抑えるための人の申告であり、ホストの Ge
 
 ### General の検証用 ZIP
 
-Windows PowerShell ではなく PowerShell 7 を使用します。Launcher の現在のソースを、元の作業ツリーと別の領域にコピーします（.git、bin、obj、artifacts、VmGate.local.json は除外）。同じ階層の windows-shell-core-public-candidate フォルダーへ、ShellInterop の f6ab27ac758338c5a6d33fed81a623df6f723dca を git archive --format=zip で採取して展開します。作業中の ShellInterop HEAD は使いません。
+PowerShell 7 を使用します。Launcher の現在のソースを、元の作業ツリーと別の領域にコピーします（.git、bin、obj、artifacts、VmGate.local.json は除外）。
 
-Build-GeneralZip.ps1 に、両ソースの外にある新規 -OutputDirectory、展開元の -DependencyArchive、次の原文を指定ファイル名で置いた -NoticesDirectory を渡します。スクリプトは固定依存と通知の SHA-256 を確認し、x64 / Framework-dependent / Release で publish した内容だけを ZIP に入れます。
+Build-GeneralZip.ps1 に、ソースコピーの外にある新規 `-OutputDirectory` と、次の原文を指定ファイル名で置いた `-NoticesDirectory` を渡します。スクリプトは通知の SHA-256 を確認し、x64 / Framework-dependent / Release で publish した成果物と、復元済みパッケージのライセンスおよび JumpList の XML ドキュメントを ZIP に収録します。
 
 - Avalonia-MIT.txt: https://raw.githubusercontent.com/AvaloniaUI/Avalonia/2d79ba55fae1b1e71c69f93a668080c9029e6a31/licence.md
 - MicroCom-MIT.txt: https://raw.githubusercontent.com/kekekeks/MicroCom/76785efcafd91b5902fd19dd11145f6dd655b7b4/LICENSE

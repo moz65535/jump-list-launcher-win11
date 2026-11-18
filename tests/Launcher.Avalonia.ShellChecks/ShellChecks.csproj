@@ -14,7 +14,8 @@
     <Compile Include="..\..\src\Launcher.Avalonia\ShellSession.cs" Link="ShellSession.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellProfile.cs" Link="ShellProfile.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellSafety.cs" Link="ShellSafety.cs" />
-    <ProjectReference Include="..\..\..\windows-shell-core-public-candidate\src\ShellInterop.Core\ShellInterop.Core.csproj" /><ProjectReference Include="..\..\..\windows-shell-core-public-candidate\src\ShellInterop.JumpList\ShellInterop.JumpList.csproj" />
+    <PackageReference Include="ShellInterop.Core" Version="[0.2.0-preview.1]" />
+    <PackageReference Include="ShellInterop.JumpList" Version="[0.2.0-preview.1]" />
   </ItemGroup>
   <ItemGroup Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">
     <Compile Include="..\..\src\Launcher.Avalonia\VmGate.cs" Link="VmGate.cs" />

@@ -1,52 +1,21 @@
-# Run with PowerShell 7 from an isolated Launcher source copy, with its fixed sibling dependency.
+# Run with PowerShell 7 from an isolated Launcher source copy.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [Parameter(Mandatory)][string]$DependencyArchive,
     [Parameter(Mandatory)][string]$NoticesDirectory
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $source = Split-Path -Parent $PSScriptRoot
-$shell = Join-Path (Split-Path -Parent $source) 'windows-shell-core-public-candidate'
-$fixed = 'f6ab27ac758338c5a6d33fed81a623df6f723dca'
-if ((Test-Path -LiteralPath (Join-Path $source '.git')) -or (Test-Path -LiteralPath (Join-Path $shell '.git'))) {
+if (Test-Path -LiteralPath (Join-Path $source '.git')) {
     throw 'Use isolated source copies, not a Git working tree.'
 }
-# Compare source files to a fixed Git archive previously made from the companion repository.
-$dependencyHash = (Get-FileHash -LiteralPath $DependencyArchive).Hash
-if ($dependencyHash -cne 'B858F3D68B029112E6B67E4966FE4715D42F0517B393B05A56B581B786561E50') {
-    throw "Expected a git archive --format=zip of fixed ShellInterop $fixed."
-}
 Add-Type -AssemblyName System.IO.Compression
-$depZip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $DependencyArchive).Path)
-try {
-    $expected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($entry in $depZip.Entries) {
-        if (!$entry.Name) { continue }
-        $null = $expected.Add($entry.FullName)
-        $stream = $entry.Open()
-        try { $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
-        finally { $stream.Dispose() }
-        if ((Get-FileHash -LiteralPath (Join-Path $shell $entry.FullName)).Hash -cne $hash) {
-            throw "Fixed ShellInterop differs: $($entry.FullName)"
-        }
-    }
-    foreach ($item in Get-ChildItem (Join-Path $shell 'src') -File -Force -Recurse) {
-        $rel = [IO.Path]::GetRelativePath($shell, $item.FullName).Replace('\','/')
-        if ($rel -notmatch '(^|/)(bin|obj)/' -and !$expected.Contains($rel)) {
-            throw "Unexpected ShellInterop source input: $rel"
-        }
-    }
-}
-finally { $depZip.Dispose() }
 
 $out = [IO.Path]::GetFullPath($OutputDirectory)
-foreach ($inputDirectory in $source,$shell) {
-    if ([IO.Path]::GetRelativePath($inputDirectory,$out) -notmatch '^\.\.([\\/]|$)' -and
-        [IO.Path]::GetPathRoot($inputDirectory) -eq [IO.Path]::GetPathRoot($out)) {
-        throw 'Output directory must be outside both source copies.'
-    }
+if ([IO.Path]::GetRelativePath($source,$out) -notmatch '^\.\.([\\/]|$)' -and
+    [IO.Path]::GetPathRoot($source) -eq [IO.Path]::GetPathRoot($out)) {
+    throw 'Output directory must be outside the source copy.'
 }
 if (Test-Path -LiteralPath $out) { throw 'Output directory must be new.' }
 $null = New-Item -ItemType Directory -Path $out
@@ -71,10 +40,8 @@ foreach ($name in $originalNotices.Keys) {
     if ((Get-FileHash -LiteralPath $p).Hash -cne $originalNotices[$name]) { throw "Notice differs: $name" }
     Copy-Item -LiteralPath $p -Destination $licenseDir
 }
-Copy-Item -LiteralPath (Join-Path $shell 'LICENSE') -Destination (Join-Path $licenseDir 'ShellInterop-MIT.txt')
 $noticeLines = @(
     'Private validation candidate. Launcher external redistribution terms have not been established.',
-    "ShellInterop $fixed : ShellInterop-MIT.txt",
     ''
 )
 foreach ($name in $deps.libraries.Keys | Sort-Object) {
@@ -83,6 +50,13 @@ foreach ($name in $deps.libraries.Keys | Sort-Object) {
     $package = $assets.packageFolders.Keys | ForEach-Object { Join-Path $_ $meta.path } |
         Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1
     if (!$package) { throw "Package cache missing: $name" }
+    if ($name -clike 'ShellInterop.JumpList/*') {
+        # Preserve the XML documentation entry in the General ZIP.
+        $runtimePath = $deps.targets[$deps.runtimeTarget.name][$name].runtime.Keys |
+            Where-Object { (Split-Path -Leaf $_) -ceq 'ShellInterop.JumpList.dll' }
+        $documentation = [IO.Path]::ChangeExtension($runtimePath, '.xml')
+        Copy-Item -LiteralPath (Join-Path $package $documentation) -Destination (Join-Path $out 'app')
+    }
     $notices = @(Get-ChildItem -LiteralPath $package -File | Where-Object Name -Match '^(LICENSE|THIRD.PARTY.NOTICES)(\.txt)?$')
     $names = @()
     foreach ($notice in $notices) {
