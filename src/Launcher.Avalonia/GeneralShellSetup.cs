@@ -194,7 +194,10 @@ internal sealed record GeneralShellSetup(string AppId, string UserSid, GeneralFi
         const uint genericRead = 0x80000000, readAttributes = 0x80, backupSemantics = 0x02000000,
             openReparsePoint = 0x00200000, openExisting = 3;
         // A directory lease requests read access, so it participates in share checks.
-        var handle = CreateFile(path, metadataOnly ? readAttributes : genericRead, (uint)share, IntPtr.Zero,
+        // MAX_PATH includes the terminating null. Extend only the native argument.
+        const int maxPath = 260;
+        string nativePath = path.Length >= maxPath ? @"\\?\" + path : path;
+        var handle = CreateFile(nativePath, metadataOnly ? readAttributes : genericRead, (uint)share, IntPtr.Zero,
             openExisting, (directory ? backupSemantics : 0) | openReparsePoint, IntPtr.Zero);
         if (handle.IsInvalid)
         {
