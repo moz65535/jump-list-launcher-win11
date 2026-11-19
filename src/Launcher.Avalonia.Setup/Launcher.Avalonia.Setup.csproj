@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Launcher.Avalonia/GeneralFileLease.cs;../Launcher.Avalonia/GeneralShellSetup.cs;../Launcher.Avalonia/ShellProfile.cs;../Launcher.Avalonia/ShellSafety.cs;../Launcher.Avalonia/Settings.cs;../../scripts/LauncherShortcut.cs" />
+    <Compile Include="../Launcher.Avalonia/ShellFolder.Policy.cs" />
     <Compile Include="../Launcher.Avalonia/GeneralShellHistory.cs" />
   </ItemGroup>
 </Project>
