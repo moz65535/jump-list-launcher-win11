@@ -379,7 +379,11 @@ public sealed partial class MainWindow : Window
     {
         if (!CanEdit() || groups.SelectedItem is not Group group) return; var dialog = new EditDialog("アイテムを追加", "", isItem: true);
         if (!await dialog.ShowDialog<bool>(this) || !CanEdit() || !settings.Groups.Contains(group)) return;
-        var item = new Item { Name = dialog.NameValue, Target = dialog.TargetValue, Arguments = dialog.ArgumentsValue, WorkingDirectory = dialog.DirectoryValue };
+        var item = new Item
+        {
+            Name = dialog.NameValue, Target = dialog.TargetValue, Arguments = dialog.ArgumentsValue,
+            WorkingDirectory = dialog.DirectoryValue, RunAsAdministrator = dialog.RunAsAdministratorValue
+        };
         AddItems(group, [item]);
     }
 
@@ -420,12 +424,12 @@ public sealed partial class MainWindow : Window
     {
         if (!CanEdit() || groups.SelectedItem is not Group group || SingleSelectedItem is not { Kind: "Task" } item) return; var dialog = new EditDialog("アイテムを編集", item.Name, item, true);
         if (!await dialog.ShowDialog<bool>(this) || !CanEdit() || !settings.Groups.Contains(group) || !group.Items.Contains(item)) return;
-        var previous = (item.Name, item.Target, item.Arguments, item.WorkingDirectory);
-        (item.Name, item.Target, item.Arguments, item.WorkingDirectory) =
-            (dialog.NameValue, dialog.TargetValue, dialog.ArgumentsValue, dialog.DirectoryValue);
+        var previous = (item.Name, item.Target, item.Arguments, item.WorkingDirectory, item.RunAsAdministrator);
+        (item.Name, item.Target, item.Arguments, item.WorkingDirectory, item.RunAsAdministrator) =
+            (dialog.NameValue, dialog.TargetValue, dialog.ArgumentsValue, dialog.DirectoryValue, dialog.RunAsAdministratorValue);
         if (!Save())
         {
-            (item.Name, item.Target, item.Arguments, item.WorkingDirectory) = previous;
+            (item.Name, item.Target, item.Arguments, item.WorkingDirectory, item.RunAsAdministrator) = previous;
             return;
         }
         if (ReferenceEquals(groups.SelectedItem, group)) RefreshItems(item);

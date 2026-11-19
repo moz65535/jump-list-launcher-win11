@@ -8,6 +8,7 @@ internal sealed class EditDialog : Window
 {
     private readonly TextBox name = new(); private readonly TextBox target = new();
     private readonly TextBox arguments = new(); private readonly TextBox directory = new();
+    private readonly CheckBox runAsAdministrator = new() { Content = "管理者として実行" };
     private readonly TextBlock error = new() { TextWrapping = TextWrapping.Wrap };
     private readonly bool addingItem;
     private string? suggestedName, suggestedTarget;
@@ -15,6 +16,7 @@ internal sealed class EditDialog : Window
     internal string TargetValue => target.Text?.Trim() ?? "";
     internal string ArgumentsValue => arguments.Text ?? "";
     internal string DirectoryValue => directory.Text?.Trim() ?? "";
+    internal bool RunAsAdministratorValue => runAsAdministrator.IsChecked == true;
     internal EditDialog(string title, string initialName, Item? item = null, bool isItem = false, bool selectInitialName = false)
     {
         addingItem = isItem && item is null;
@@ -40,6 +42,10 @@ internal sealed class EditDialog : Window
             panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { browseFile, browseFolder } });
             panel.Children.Add(new TextBlock { Text = "起動引数（EXE のみ、任意）" }); panel.Children.Add(arguments);
             panel.Children.Add(new TextBlock { Text = "作業ディレクトリ（EXE のみ、任意）" }); panel.Children.Add(directory);
+            panel.Children.Add(runAsAdministrator);
+            runAsAdministrator.IsChecked = item?.RunAsAdministrator ?? false;
+            UpdateElevationAvailability();
+            target.TextChanged += (_, _) => UpdateElevationAvailability();
         }
         panel.Children.Add(error);
         var ok = new Button { Content = "保存", IsDefault = true };
@@ -55,7 +61,10 @@ internal sealed class EditDialog : Window
                     if (addingItem && CanSuggestName() &&
                         (displayName.Length == 0 || input.Target != suggestedTarget))
                         displayName = ItemRegistration.GetShortcutName(input.Target) ?? "";
-                    ItemLauncher.CreateStartInfo(displayName, input.Target, input.Arguments, DirectoryValue);
+                    if (RunAsAdministratorValue)
+                        ItemLauncher.CreateElevatedStartInfo(displayName, input.Target, input.Arguments, DirectoryValue);
+                    else
+                        ItemLauncher.CreateStartInfo(displayName, input.Target, input.Arguments, DirectoryValue);
                     name.Text = displayName;
                     target.Text = input.Target;
                     arguments.Text = input.Arguments;
@@ -63,13 +72,22 @@ internal sealed class EditDialog : Window
                 else if (NameValue.Length == 0) throw new ArgumentException("表示名を入力してください。");
                 Close(true);
             }
-            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
             {
                 error.Text = ex.Message;
             }
         };
         cancel.Click += (_, _) => Close(false);
         panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { ok, cancel } }); Content = panel;
+    }
+
+    private void UpdateElevationAvailability()
+    {
+        bool eligible;
+        try { eligible = ItemLauncher.CanRunAsAdministrator(ExecutableInput.Parse(target.Text, null).Target); }
+        catch (ArgumentException) { eligible = false; }
+        runAsAdministrator.IsEnabled = eligible;
+        if (!eligible) runAsAdministrator.IsChecked = false;
     }
 
     private bool CanSuggestName() => NameValue.Length == 0 || NameValue == suggestedName;

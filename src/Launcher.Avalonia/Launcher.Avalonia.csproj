@@ -14,6 +14,8 @@
     <PackageReference Include="ShellInterop.Core" Version="[0.2.0-preview.1]" />
     <PackageReference Include="ShellInterop.JumpList" Version="[0.2.0-preview.1]" />
     <None Remove="VmGate.local.json" />
+    <Compile Include="..\Launcher\ShellLinkReader.cs" Link="ShellLinkReader.cs" />
+    <Using Include="System.Diagnostics.ProcessWindowStyle" Alias="LaunchWindowState" />
   </ItemGroup>
   <ItemGroup Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">
     <EmbeddedResource Include="VmGate.local.json" LogicalName="Launcher.Avalonia.VmGate.local.json"

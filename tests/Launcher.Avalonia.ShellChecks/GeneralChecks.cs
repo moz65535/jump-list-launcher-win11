@@ -3,6 +3,12 @@ using ShellInterop.Core.JumpLists;
 using System.Text.Json;
 using LauncherProgram = Launcher.AvaloniaApp.Program;
 
+if (args is ["--admin-item-checks"])
+{
+    AdminItemChecks.Run();
+    return;
+}
+
 #if LAUNCHER_GENERAL_SHELL_TEST
 if (args is ["--probe-operation-lock", var stateDirectory])
 {

@@ -18,6 +18,8 @@ public sealed class Item
     public string? ShellParsingName { get; set; }
     public string Arguments { get; set; } = "";
     public string WorkingDirectory { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RunAsAdministrator { get; set; }
     public int Order { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public JumpListItemVisibility JumpListVisibility { get; set; }

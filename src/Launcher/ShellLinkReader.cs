@@ -15,7 +15,9 @@ internal static class ShellLinkReader
     // MSI, compatibility activation and link-to-link resolution are outside C2a.
     internal const uint SpecialLaunchFlags = 0x00001000 | 0x00020000 | 0x00800000;
 
-    internal static ShellLinkTarget Read(string path)
+    internal static ShellLinkTarget Read(string path) => Read(path, requireSupportedSavedShowCommand: false);
+
+    internal static ShellLinkTarget Read(string path, bool requireSupportedSavedShowCommand)
     {
         // Check saved flags before COM can normalize the link. Keep a read-only lease
         // through Load so another writer cannot replace the file between these checks.
@@ -28,6 +30,10 @@ internal static class ShellLinkReader
         var savedFlags = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(20, 4));
         if ((savedFlags & (RunAsUser | SpecialLaunchFlags)) != 0)
             return new("", "", null, LaunchWindowState.Normal, savedFlags);
+        // COM can normalize unsupported saved values to SW_SHOWNORMAL.
+        const int showCommandOffset = 0x3C;
+        if (requireSupportedSavedShowCommand)
+            _ = ReadWindowState(BinaryPrimitives.ReadInt32LittleEndian(header[showCommandOffset..]));
         object link = new ShellLinkInterop.ShellLink();
         try
         {
@@ -46,18 +52,20 @@ internal static class ShellLinkReader
             shell.GetShowCmd(out var show);
             if (target.Length >= target.Capacity - 1 || arguments.Length >= arguments.Capacity - 1 || directory.Length >= directory.Capacity - 1)
                 throw new InvalidDataException("Shortcut text may be truncated.");
-            var window = show switch
-            {
-                1 => LaunchWindowState.Normal,
-                3 => LaunchWindowState.Maximized,
-                7 => LaunchWindowState.Minimized,
-                _ => throw new InvalidDataException("Unsupported shortcut show command.")
-            };
+            var window = ReadWindowState(show);
             return new(Environment.ExpandEnvironmentVariables(target.ToString()), arguments.ToString(),
                 Environment.ExpandEnvironmentVariables(directory.ToString()), window, flags);
         }
         finally { Marshal.FinalReleaseComObject(link); }
     }
+
+    private static LaunchWindowState ReadWindowState(int show) => show switch
+    {
+        1 => LaunchWindowState.Normal,
+        3 => LaunchWindowState.Maximized,
+        7 => LaunchWindowState.Minimized,
+        _ => throw new InvalidDataException("Unsupported shortcut show command.")
+    };
 }
 
 internal static class ShellLinkInterop

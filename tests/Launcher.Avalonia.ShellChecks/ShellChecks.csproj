@@ -5,6 +5,8 @@
     <Compile Include="..\..\src\Launcher.Avalonia\ShellFolder.Policy.cs" Link="ShellFolder.Policy.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\RunItemService.cs" Link="RunItemService.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ItemLauncher.cs" Link="ItemLauncher.cs" />
+    <Compile Include="..\..\src\Launcher\ShellLinkReader.cs" Link="ShellLinkReader.cs" />
+    <Using Include="System.Diagnostics.ProcessWindowStyle" Alias="LaunchWindowState" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellFolder.cs" Link="ShellFolder.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellIcons.cs" Link="ShellIcons.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ItemRegistration.cs" Link="ItemRegistration.cs" />

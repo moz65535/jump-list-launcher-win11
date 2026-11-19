@@ -9,10 +9,11 @@ internal static class RunItemService
         if (matches[0].Kind != "Task") throw new InvalidDataException("実行できないアイテムです。");
         return matches[0];
     }
-    internal static void Run(Guid id, SettingsStore store) => ItemLauncher.Start(Resolve(store.LoadExisting(), id));
-    internal static string? TryRun(Guid id, SettingsStore store)
+    internal static string? TryRun(Guid id, SettingsStore store) => TryRun(id, store, ItemLauncher.Start);
+
+    internal static string? TryRun(Guid id, SettingsStore store, Action<Item> start)
     {
-        try { Run(id, store); return null; }
+        try { start(Resolve(store.LoadExisting(), id)); return null; }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException or System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
         { return "アイテムを起動できません: " + ex.Message; }
     }
