@@ -1,8 +1,8 @@
 # Dev のワンコマンド配備
 
-## 普段の更新（Windows PowerShell 5.1 / PowerShell 7）
+## 普段の更新（PowerShell 7）
 
-どちらでも同じ `.ps1` と引数を使用する。PowerShellの自動インストールは行わない。
+PowerShell 7（pwsh.exe）で実行する。PowerShellの自動インストールは行わない。
 
 ### 候補作成：1コマンド
 
@@ -29,7 +29,7 @@ $candidate = & .\scripts\Prepare-DevCandidate.ps1 -Revision 53b127304e2ffe23ba3c
 
 ### 配備：Devを通常終了して1コマンド
 
-通常WindowsでWin+Rから独立して開いたPowerShellを使う。Codexから実運用DryRun/配備は実行しない。
+通常WindowsでWin+Rから独立して開いたPowerShell 7（pwsh.exe）を使う。Codexから実運用DryRun/配備は実行しない。
 Codexで作った候補なら表示されたCandidatePathをこの端末で一度だけ `$candidate` に設定する。
 未保存の編集を処理してDevを通常終了し、test scope/data overrideがないことを確認する。
 
@@ -55,7 +55,7 @@ $LASTEXITCODE
 更新日時による自動選択はしない。DryRunとDeployの同時指定は拒否する。
 
 BLOCKED/FAILならReportのReasonを確認し、そのまま配備を続けない。親プロセス消失などでExplorer祖先を
-確認できない場合は、Win+Rから新しいPowerShellを開く。安全チェックを省略して再実行しない。
+確認できない場合は、Win+RからPowerShell 7（pwsh.exe）を開く。安全チェックを省略して再実行しない。
 Rollbackが必要なら配備履歴を確認し、ユーザーの明示承認後に既存コマンドを使う。
 
 ```powershell
@@ -70,13 +70,13 @@ Stableのpublish・設定・Shell登録は操作しない。強制終了、Shell
 
 
 ビルド・テスト済み候補の検証から、完全backup、stage、publish切替、全件照合、失敗時の復旧までを
-Windows PowerShell 5.1またはPowerShell 7（Windows）で実行する。途中の入力・承認・コマンド貼り付け往復はない。
+PowerShell 7（Windows）で実行する。途中の入力・承認・コマンド貼り付け往復はない。
 Devの起動、正規Apply、Next/Previous/RunItem、製品ビルド・テスト、Stable配備は実行しない。
 
 ## 通常利用
 
 先にDevを通常終了する。未保存変更の確認にはアプリ側で対応する。
-通常WindowsのWin+Rなどから独立して開いたPowerShellで、リポジトリをカレントディレクトリにする。
+通常WindowsのWin+Rなどから独立して開いたPowerShell 7（pwsh.exe）で、リポジトリをカレントディレクトリにする。
 
 ```powershell
 .\scripts\Deploy-Dev.ps1

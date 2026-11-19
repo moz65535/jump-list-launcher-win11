@@ -173,7 +173,7 @@ function Invoke-Case([string]$Name, [string]$Mirror, [string]$Mode = 'normal', [
     $evidence = Join-Path $WorkDirectory $Name
     New-Item -ItemType Directory -Path $evidence | Out-Null
     $info = New-Object Diagnostics.ProcessStartInfo
-    $info.FileName = (Get-Process -Id $PID).Path
+    $info.FileName = 'pwsh.exe'
     $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + "$Mirror/scripts/Invoke-Test.ps1" + '" -Configuration ' + $Configuration
     if (!$Build) { $info.Arguments += ' -NoBuild' }
     $info.UseShellExecute = $false; $info.CreateNoWindow = $true

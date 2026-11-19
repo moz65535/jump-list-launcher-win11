@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+#Requires -Version 7.0
 [CmdletBinding()]
 param([string]$CandidatePath,[switch]$DryRun,[switch]$Deploy,[string]$ReportPath)
 $ErrorActionPreference='Stop'

@@ -110,7 +110,7 @@ foreach ($configuration in @('Debug', 'Release')) {
     New-Item -ItemType Directory -Path $nativeDirectory -Force | Out-Null
     Copy-Item -LiteralPath $fakeExe -Destination (Join-Path $nativeDirectory 'JumpCommand.Tests.exe')
 }
-$shell = (Get-Process -Id $PID).Path
+$shell = 'pwsh.exe'
 $processCases = @($cases | Where-Object { $_.Name -in @('normal-one', 'normal-arbitrary', 'zero', 'all-skipped',
         'runner-nonzero-valid-trx', 'missing', 'empty', 'broken', 'missing-counters', 'contradictory', 'failed-test') })
 $processCases += @{ Name = 'native-failure'; Path = $cases[0].Path; Exit = 0; Pass = $false; NativeExit = 7 }

@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+#Requires -Version 7.0
 # Only synthetic process metadata and this test process's read-only ancestry.
 param([Parameter(Mandatory=$true)][string]$ResultsPath)
 $ErrorActionPreference='Stop'

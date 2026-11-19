@@ -22,7 +22,7 @@
        The combined script can skip this duplicate step after a successful native build. -->
   <Target Name="BuildNativeHelper" BeforeTargets="PrepareForBuild" DependsOnTargets="ValidateLauncherChannel;ValidateLauncherPlatform"
           Condition="'$(MSBuildProjectName)' == 'Launcher' and '$(DesignTimeBuild)' != 'true' and '$(SkipNativeBuild)' != 'true'">
-    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)scripts\Build-Native.ps1&quot; -Configuration &quot;$(Configuration)&quot; -LauncherChannel &quot;$(LauncherChannel)&quot;" />
+    <Exec Command="pwsh.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)scripts\Build-Native.ps1&quot; -Configuration &quot;$(Configuration)&quot; -LauncherChannel &quot;$(LauncherChannel)&quot;" />
   </Target>
   <Target Name="CopyJumpCommand" AfterTargets="Build"
           Condition="'$(MSBuildProjectExtension)' == '.csproj' and '$(DesignTimeBuild)' != 'true' and '$(LauncherChannel)' != 'Dev'">

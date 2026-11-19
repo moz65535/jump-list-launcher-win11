@@ -34,7 +34,7 @@ M3-C2aでは登録済み`.lnk`を参照し、通常EXEをリンク内の引数�
 - .NET 10 SDK（global.jsonは10.0.100以上の.NET 10 feature bandを許容）
 - 「.NETデスクトップ開発」「C++によるデスクトップ開発」
 - MSVC v145 x64/x86、C++標準ヘッダー・ライブラリ、Windows 11 SDK
-- Git、PowerShell 5.1以上。初回NuGet復元にはネットワーク接続が必要です。
+- Git、PowerShell 7系。初回NuGet復元にはネットワーク接続が必要です。
 
 [MSVCの公式資料](https://learn.microsoft.com/en-us/cpp/overview/what-s-new-for-msvc?view=msvc-180)
 

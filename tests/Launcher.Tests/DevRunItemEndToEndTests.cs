@@ -39,7 +39,7 @@ public sealed class DevRunItemEndToEndTests
         // Build only scoped senders. RunItem's destination image remains the actual isolated Dev app.
         foreach (var script in new[] { "Build-DevRunAsm.ps1", "Build-DevNavAsm.ps1" })
         {
-            var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            var start = new ProcessStartInfo("pwsh.exe") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-File", Path.Combine(root, "scripts", script), "-Configuration", "Release", "-TestScope", scopeText }) start.ArgumentList.Add(arg);
             if (script == "Build-DevRunAsm.ps1") { start.ArgumentList.Add("-TestReceiverName"); start.ArgumentList.Add("JumpListLauncher.Dev.exe"); }
             using var build = Process.Start(start)!; var stdout = build.StandardOutput.ReadToEndAsync(); var stderr = build.StandardError.ReadToEndAsync();

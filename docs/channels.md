@@ -43,12 +43,12 @@ RunItem は両チャンネルとも従来の `JumpCommand.exe` を使用し、�
 配布先の利用者には開発 SDK は不要。
 
 ```powershell
-powershell -NoProfile -File scripts/Build.ps1 -LauncherChannel Stable -Configuration Debug
-powershell -NoProfile -File scripts/Build.ps1 -LauncherChannel Stable -Configuration Release
-powershell -NoProfile -File scripts/Build.ps1 -LauncherChannel Dev -Configuration Debug
-powershell -NoProfile -File scripts/Build.ps1 -LauncherChannel Dev -Configuration Release
-powershell -NoProfile -File scripts/Publish-Channel.ps1 -LauncherChannel Stable
-powershell -NoProfile -File scripts/Publish-Channel.ps1 -LauncherChannel Dev
+pwsh.exe -NoProfile -File scripts/Build.ps1 -LauncherChannel Stable -Configuration Debug
+pwsh.exe -NoProfile -File scripts/Build.ps1 -LauncherChannel Stable -Configuration Release
+pwsh.exe -NoProfile -File scripts/Build.ps1 -LauncherChannel Dev -Configuration Debug
+pwsh.exe -NoProfile -File scripts/Build.ps1 -LauncherChannel Dev -Configuration Release
+pwsh.exe -NoProfile -File scripts/Publish-Channel.ps1 -LauncherChannel Stable
+pwsh.exe -NoProfile -File scripts/Publish-Channel.ps1 -LauncherChannel Dev
 ```
 
 発行は Release / win-x64 / Self-contained。各 publish フォルダーを丸ごと別ディレクトリへ配置する。
@@ -89,10 +89,10 @@ Dev は `JUMPLIST_LAUNCHER_DEV_DATA_DIRECTORY` の下の `Dev` を使う。
 Dev を閉じ、配置先を確定してから明示的に実行する。
 
 ```powershell
-powershell -NoProfile -File scripts/Set-DevShell.ps1 -Action Register -ExecutablePath artifacts/Dev/Release/publish/JumpListLauncher.Dev.exe
+pwsh.exe -NoProfile -File scripts/Set-DevShell.ps1 -Action Register -ExecutablePath artifacts/Dev/Release/publish/JumpListLauncher.Dev.exe
 # その Dev EXE を起動すると Dev AUMID の JumpList を更新する
 # Dev を終了してから解除
-powershell -NoProfile -File scripts/Set-DevShell.ps1 -Action Unregister -ExecutablePath artifacts/Dev/Release/publish/JumpListLauncher.Dev.exe
+pwsh.exe -NoProfile -File scripts/Set-DevShell.ps1 -Action Unregister -ExecutablePath artifacts/Dev/Release/publish/JumpListLauncher.Dev.exe
 ```
 
 登録は現在ユーザーの Programs フォルダーの Dev 専用 .lnk と Dev データ内の marker のみ。
@@ -105,7 +105,7 @@ COM でリンク先と AUMID を照合する。別 EXE の既存リンク/marker
 Stable の新規ショートカットが必要な場合は、既存リンクを残して明示的に生成する。
 
 ```powershell
-powershell -NoProfile -File scripts/Create-LauncherShortcut.ps1 -LauncherChannel Stable -ExecutablePath artifacts/Stable/Release/publish/JumpListLauncher.exe
+pwsh.exe -NoProfile -File scripts/Create-LauncherShortcut.ps1 -LauncherChannel Stable -ExecutablePath artifacts/Stable/Release/publish/JumpListLauncher.exe
 ```
 
 既定の生成先は artifacts/shortcuts/Stable/Release。実際の配置・ピン留めは利用者が行う。
@@ -126,8 +126,8 @@ P2b-A と凍結中の `scripts/Test.ps1` は変更・実行していないため
 元の Test.ps1 は旧 Native 出力先を参照するため、この作業では使用しない。
 
 ```powershell
-powershell -NoProfile -File scripts/Test-Channel.ps1 -LauncherChannel Stable -Configuration Release
-powershell -NoProfile -File scripts/Test-Channel.ps1 -LauncherChannel Dev -Configuration Release
+pwsh.exe -NoProfile -File scripts/Test-Channel.ps1 -LauncherChannel Stable -Configuration Release
+pwsh.exe -NoProfile -File scripts/Test-Channel.ps1 -LauncherChannel Dev -Configuration Release
 ```
 
 Dev の .lnk 登録・重複登録・解除は一時ディレクトリで実施し、Stable の代用リンクと

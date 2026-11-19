@@ -30,7 +30,7 @@ public sealed class DevNavigationReceiverTests
     private static async Task<string> BuildScopedHelper(Guid scope)
     {
         var root = IpcIntegrationTests.Root;
-        var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = root,
+        var start = new ProcessStartInfo("pwsh.exe") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = root,
             RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-File", Path.Combine(root, "scripts", "Build-DevNavAsm.ps1"),
                      "-Configuration", "Release", "-TestScope", scope.ToString("N") }) start.ArgumentList.Add(arg);

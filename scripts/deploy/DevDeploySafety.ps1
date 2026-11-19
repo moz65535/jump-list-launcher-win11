@@ -1,11 +1,9 @@
 ﻿# Physical-path, owner/ACL and exclusive-copy guards extracted from the verified 2026-10-26 Dev deployment.
 function Initialize-NativeSafety {
-    # Reflection.Emit avoids Add-Type/compiler scratch writes before path validation (PS5.1 too).
+    # Reflection.Emit avoids Add-Type/compiler scratch writes before path validation.
     if ('DevOneCommandNativeV1' -as [type]) { $script:GuardType='DevOneCommandNativeV1' -as [type]; return }
     $an=[Reflection.AssemblyName]::new('DevOneCommandMemoryV1')
-    if ([AppDomain].GetMethod('DefineDynamicAssembly',[type[]]@([Reflection.AssemblyName],[Reflection.Emit.AssemblyBuilderAccess]))) {
-        $a=[AppDomain]::CurrentDomain.DefineDynamicAssembly($an,[Reflection.Emit.AssemblyBuilderAccess]::Run)
-    } else { $a=[Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($an,[Reflection.Emit.AssemblyBuilderAccess]::Run) }
+    $a=[Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($an,[Reflection.Emit.AssemblyBuilderAccess]::Run)
     $m=$a.DefineDynamicModule('MemoryOnly');$t=$m.DefineType('DevOneCommandNativeV1','Public, Abstract, Sealed')
     $specs=@(
         @('CreateFileW',[IntPtr],[type[]]@([string],[uint32],[uint32],[IntPtr],[uint32],[uint32],[IntPtr])),

@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+#Requires -Version 7.0
 # Only private JLLT fixtures and owned dummy processes. Never invokes Deploy-Dev.ps1.
 [CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$ReferencePublish,[Parameter(Mandatory=$true)][string]$ResultsPath,[switch]$WindowMessages,[switch]$CandidateChecksOnly,[switch]$UsabilityOnly,[string]$PrepareOutputRoot)
