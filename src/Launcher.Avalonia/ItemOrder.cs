@@ -4,21 +4,25 @@ internal static class ItemOrder
 {
     internal static bool CanMove(Group? group, Item? item, int delta)
     {
-        if (group is null || item is null || delta is not (-1 or 1)) return false;
+        if (group is null || item is null) return false;
         var ordered = group.Items.OrderBy(i => i.Order).ToList();
-        int index = ordered.IndexOf(item);
-        return index >= 0 && index + delta >= 0 && index + delta < ordered.Count;
+        return CanMove(ordered.IndexOf(item), ordered.Count, delta);
     }
+
+    private static bool CanMove(int index, int count, int delta) =>
+        index >= 0 && delta != 0 && delta >= -index && delta < count - index;
 
     // Normalize only the selected group, preserving stable order even if old values
     // contain duplicates or gaps. Restore every value if persistence fails.
     internal static bool Move(Group? group, Item? item, int delta, Action save)
     {
-        if (!CanMove(group, item, delta)) return false;
-        var ordered = group!.Items.OrderBy(i => i.Order).ToList();
+        if (group is null || item is null) return false;
+        var ordered = group.Items.OrderBy(i => i.Order).ToList();
+        int index = ordered.IndexOf(item);
+        if (!CanMove(index, ordered.Count, delta)) return false;
         var original = ordered.Select(i => (Item: i, i.Order)).ToArray();
-        int index = ordered.IndexOf(item!);
-        (ordered[index], ordered[index + delta]) = (ordered[index + delta], ordered[index]);
+        ordered.RemoveAt(index);
+        ordered.Insert(index + delta, item);
         try
         {
             for (int i = 0; i < ordered.Count; i++) ordered[i].Order = i;

@@ -68,6 +68,10 @@
                         <Border x:Name="itemDropHighlight" IsVisible="False" IsHitTestVisible="False"
                                 BorderBrush="{DynamicResource SystemControlHighlightAccentBrush}"
                                 BorderThickness="2" CornerRadius="4" />
+                        <Canvas IsHitTestVisible="False">
+                            <Border x:Name="itemReorderLine" IsVisible="False" Height="2"
+                                    Background="{DynamicResource SystemControlHighlightAccentBrush}" />
+                        </Canvas>
                     </Grid>
                     <WrapPanel Grid.Row="3" ItemSpacing="6" LineSpacing="6">
                         <Button x:Name="runItem" Content="実行" />

@@ -16,8 +16,17 @@ public sealed partial class MainWindow
     {
         DragDrop.AddDragEnterHandler(itemDropArea, OnItemDragOver);
         DragDrop.AddDragOverHandler(itemDropArea, OnItemDragOver);
-        DragDrop.AddDragLeaveHandler(itemDropArea, (_, _) => itemDropHighlight.IsVisible = false);
+        DragDrop.AddDragLeaveHandler(itemDropArea, (_, _) =>
+        {
+            itemDropHighlight.IsVisible = false;
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+            ClearItemReorderCue();
+#endif
+        });
         DragDrop.AddDropHandler(itemDropArea, OnItemDrop);
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+        ConnectItemReorder();
+#endif
     }
 
     private bool CanAcceptDrop(DragEventArgs e) =>
@@ -30,6 +39,9 @@ public sealed partial class MainWindow
 
     private void OnItemDragOver(object? sender, DragEventArgs e)
     {
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+        if (TryHandleItemReorder(e, drop: false)) return;
+#endif
         bool accepted = CanAcceptDrop(e);
         itemDropHighlight.IsVisible = accepted;
         e.DragEffects = accepted ? RegistrationEffect(e.DragEffects) : DragDropEffects.None;
@@ -38,6 +50,9 @@ public sealed partial class MainWindow
 
     private void OnItemDrop(object? sender, DragEventArgs e)
     {
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+        if (TryHandleItemReorder(e, drop: true)) return;
+#endif
         itemDropHighlight.IsVisible = false;
         e.Handled = true;
         bool accepted = CanAcceptDrop(e);

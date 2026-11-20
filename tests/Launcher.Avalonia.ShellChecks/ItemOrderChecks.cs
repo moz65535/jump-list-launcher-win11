@@ -42,7 +42,31 @@ internal static class ItemOrderChecks
         sync.SelectionChanged(group);
         if (applies != 2) throw new Exception("ON reorder sync");
         await sync.StopAndWaitAsync();
+        CheckNonAdjacentMoves(root);
         CheckBatchRemoval(root);
+    }
+
+    private static void CheckNonAdjacentMoves(string root)
+    {
+        var first = new Item { Name = "first", Target = "first.exe", Order = 4 };
+        var separator = new Item { Kind = "Separator", Order = 4 };
+        var last = new Item { Name = "last", Target = "last.exe", Order = 9 };
+        var group = new Group("Reorder") { Items = [first, separator, last] };
+        var settings = new Settings { Groups = [group], SelectedGroupId = group.Id };
+        var store = new SettingsStore(Path.Combine(root, "drag-order", "settings.json"));
+        int saves = 0;
+        void Save() { saves++; store.Save(settings); }
+
+        if (ItemOrder.Move(group, first, 0, Save) || ItemOrder.Move(group, last, int.MaxValue, Save) || saves != 0)
+            throw new Exception("no-op or out-of-range move persisted");
+        if (!ItemOrder.Move(group, first, 2, Save) || saves != 1 ||
+            !store.LoadExisting().Groups[0].Items.OrderBy(item => item.Order).Select(item => item.Id)
+                .SequenceEqual([separator.Id, last.Id, first.Id]))
+            throw new Exception("first-to-last move or persisted identity");
+        if (!ItemOrder.Move(group, first, -2, Save) || saves != 2 ||
+            !store.LoadExisting().Groups[0].Items.OrderBy(item => item.Order).Select(item => item.Id)
+                .SequenceEqual([first.Id, separator.Id, last.Id]))
+            throw new Exception("last-to-first move or persisted identity");
     }
 
     private static void CheckBatchRemoval(string root)

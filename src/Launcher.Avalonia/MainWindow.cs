@@ -368,18 +368,24 @@ public sealed partial class MainWindow : Window
     private void MoveItem(int delta)
     {
         if (!CanEdit() || groups.SelectedItem is not Group group || SingleSelectedItem is not Item item) return;
+        MoveItem(group, item, delta);
+    }
+
+    private bool MoveItem(Group group, Item item, int delta)
+    {
         try
         {
-            if (!ItemOrder.Move(group, item, delta, SaveSettings)) return;
+            if (!ItemOrder.Move(group, item, delta, SaveSettings)) return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             ShowSaveFailure("設定を保存できません。並べ替えを元に戻し、編集・保存を停止しました: " + ex.Message);
             RefreshItems(item);
-            return;
+            return false;
         }
         RefreshItems(item); items.ScrollIntoView(item);
         sync.SelectionChanged(group);
+        return true;
     }
     private void Move(int delta) { int count = groups.ItemCount; if (count == 0) return; groups.SelectedIndex = groups.SelectedIndex < 0 ? 0 : (groups.SelectedIndex + delta + count) % count; }
     private void SelectionChanged(bool persist = true)
