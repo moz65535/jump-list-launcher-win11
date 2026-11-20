@@ -51,6 +51,8 @@ try
             "concurrent save corrupted data");
     }
 
+    await CheckCustomIcons(root.FullName, executable);
+
     var item = store.LoadExisting().Groups[0].Items[0];
     Require(ShellProfile.ParseCommand(["--run-item", item.Id.ToString("N")]) == "run-item " + item.Id.ToString("N"),
         "cold command parse");
@@ -246,6 +248,92 @@ static async Task CheckRecovery(string settingsPath, string journal, string hist
         "unconfirmed shutdown did not protect the journal and settings");
 }
 
+static async Task CheckCustomIcons(string root, string executable)
+{
+    string path = Path.Combine(root, "icons", "settings.json");
+    var store = new SettingsStore(path);
+    _ = store.Load();
+    string target = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+    string dll = Path.Combine(Environment.SystemDirectory, "shell32.dll");
+    string ico = Path.Combine(AppContext.BaseDirectory, "icon-dev.ico");
+    var item = new Item { Name = "Icon check", Target = target };
+    var group = new Group("Icon group") { Items = [item] };
+    var settings = new Settings { Groups = [group], SelectedGroupId = group.Id };
+    store.Save(settings);
+    Require(store.LoadExisting().Groups.Single().Items.Single().CustomIcon is null, "old settings use automatic icons");
+
+    var automatic = ShellIcons.ReadPixels(target, null);
+    Require(automatic is not null, "automatic Explorer icon");
+    foreach (var selection in new[] { new ItemIcon(ico), new ItemIcon(target), new ItemIcon(dll, 1) })
+    {
+        var pixels = ShellIcons.ReadCustomPixels(selection);
+        Require(pixels?.Length == ShellIcons.PixelSize * ShellIcons.PixelSize * 4 &&
+            ShellIcons.ReadPixels(target, null, selection)?.SequenceEqual(pixels) == true, "custom icon pixels: " + selection);
+        Require(ShellIcons.JumpListLocation(target, null, selection) == (selection.Path, selection.Index),
+            "custom JumpList icon location: " + selection);
+    }
+
+    var stale = new SettingsStore(path);
+    var staleSettings = stale.Load();
+    var publisher = new FakePublisher();
+    var session = new ShellSession(path, () => ShellProfile.AppId, () => { }, () => publisher);
+    var updates = new ShellUpdates(settings, store, _ => { }, () => session);
+    var automaticKey = updates.SyncKey(group);
+
+    item.CustomIcon = new(dll, 1);
+    store.Save(settings);
+    Require(updates.SyncKey(group) != automaticKey, "icon edit did not change the Shell synchronization key");
+    Require(new SettingsStore(path).Load().Groups.Single().Items.Single().CustomIcon == item.CustomIcon, "custom icon round trip");
+    try { stale.Save(staleSettings); throw new Exception("stale write replaced the custom icon"); }
+    catch (IOException) { }
+
+    foreach (var mode in Enum.GetValues<LauncherDisplayMode>())
+    {
+        settings.DisplayMode = mode;
+        store.Save(settings);
+        publisher = new FakePublisher();
+        publisher.Complete();
+        Require(await updates.UpdateAsync(group), "fake publication failed: " + mode);
+        var published = publisher.LastDefinition!;
+        string args = "--run-item " + item.Id.ToString("N");
+        var baseline = ShellUpdates.CreateDefinition(group, executable, settings);
+        Require(published.Tasks.Where(t => t?.Arguments != args).SequenceEqual(baseline.Tasks.Where(t => t?.Arguments != args)),
+            "navigation links changed: " + mode);
+
+        void CheckLink(JumpTaskDefinition link, JumpTaskDefinition original)
+        {
+            Require(link == (original with { IconResourcePath = dll, IconResourceIndex = 1 }),
+                "custom icon affected link properties or was lost: " + mode);
+        }
+
+        if (mode == LauncherDisplayMode.Tasks)
+            CheckLink(published.Tasks.Single(t => t?.Arguments == args)!, baseline.Tasks.Single(t => t?.Arguments == args)!);
+        else
+        {
+            var category = published.Categories.Single()!;
+            var original = baseline.Categories.Single()!;
+            CheckLink(category.Destinations.Single().Link, original.Destinations.Single().Link);
+            CheckLink(category.TasksFallback!.Single()!.Task!, original.TasksFallback!.Single()!.Task!);
+        }
+    }
+
+    foreach (var invalid in new[] { new ItemIcon(Path.Combine(root, "missing.ico")), new ItemIcon(dll, int.MaxValue) })
+    {
+        item.CustomIcon = invalid;
+        store.Save(settings);
+        Require(store.LoadExisting().Groups.Single().Items.Single().CustomIcon == invalid, "invalid icon selection was lost");
+        Require(ShellIcons.ReadCustomPixels(invalid) is null &&
+            ShellIcons.ReadPixels(target, null, invalid)?.SequenceEqual(automatic!) == true &&
+            ShellIcons.JumpListLocation(target, null, invalid) == ShellIcons.JumpListLocation(target, null), "invalid icon fallback");
+    }
+
+    item.CustomIcon = null;
+    store.Save(settings);
+    Require(new SettingsStore(path).Load().Groups.Single().Items.Single().CustomIcon is null &&
+        !File.ReadAllText(path).Contains("\"CustomIcon\"", StringComparison.Ordinal), "reset to automatic did not persist");
+    Console.WriteLine("PASS: custom ICO/EXE/DLL, fallback, revision, settings round trip and fake publication");
+}
+
 static void Require(bool condition, string scenario)
 {
     if (!condition) throw new Exception(scenario);
@@ -267,6 +355,7 @@ sealed class FakePublisher : IJumpListPublisher
     public JumpListPublisherState State { get; private set; } = JumpListPublisherState.Running;
     internal string? DeletedAppId { get; private set; }
     internal int ApplyCount { get; private set; }
+    internal JumpListDefinition? LastDefinition { get; private set; }
     internal bool TimeoutShutdown { get; init; }
 
     internal void Complete(JumpListApplyResult? outcome = null) =>
@@ -275,6 +364,7 @@ sealed class FakePublisher : IJumpListPublisher
     public Task<JumpListApplyResult> ApplyAsync(JumpListDefinition definition, CancellationToken cancellationToken = default)
     {
         ApplyCount++;
+        LastDefinition = definition;
         return result.Task;
     }
     public Task<JumpListApplyResult> DeleteListAsync(string? appUserModelId, CancellationToken cancellationToken = default)

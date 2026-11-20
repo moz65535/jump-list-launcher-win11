@@ -13,7 +13,7 @@ public sealed partial class MainWindow
 {
     private const int IconSlotSize = 32;
 
-    private Control BuildItemIcon(string target, string? shellParsingName)
+    private Control BuildItemIcon(string target, string? shellParsingName, ItemIcon? customIcon)
     {
         var fallback = new PathIcon
         {
@@ -47,7 +47,7 @@ public sealed partial class MainWindow
         slot.AttachedToVisualTree += async (_, _) =>
         {
             if (closing || request is not null) return;
-            if (shellParsingName is null && ShellIcons.FileTarget(target) is null) return;
+            if (customIcon is null && shellParsingName is null && ShellIcons.FileTarget(target) is null) return;
             request = new();
             Closed += Release;
             var token = request.Token;
@@ -55,18 +55,11 @@ public sealed partial class MainWindow
             {
                 await iconWorker.WaitAsync(token);
                 byte[]? pixels;
-                try { pixels = await Task.Run(() => ShellIcons.ReadPixels(target, shellParsingName), token); }
+                try { pixels = await Task.Run(() => ShellIcons.ReadPixels(target, shellParsingName, customIcon), token); }
                 finally { iconWorker.Release(); }
 
                 if (pixels is null || token.IsCancellationRequested) return;
-                const int size = ShellIcons.PixelSize;
-                var pin = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-                try
-                {
-                    bitmap = new Bitmap(PixelFormats.Bgra8888, AlphaFormat.Premul, pin.AddrOfPinnedObject(),
-                        new PixelSize(size, size), new Vector(96, 96), size * 4);
-                }
-                finally { pin.Free(); }
+                bitmap = IconBitmap.Create(pixels);
                 image.Source = bitmap;
                 image.IsVisible = true;
                 fallback.IsVisible = false;
@@ -78,5 +71,20 @@ public sealed partial class MainWindow
             }
         };
         return slot;
+    }
+}
+
+internal static class IconBitmap
+{
+    internal static Bitmap Create(byte[] pixels)
+    {
+        const int size = ShellIcons.PixelSize;
+        var pin = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+        try
+        {
+            return new Bitmap(PixelFormats.Bgra8888, AlphaFormat.Premul, pin.AddrOfPinnedObject(),
+                new PixelSize(size, size), new Vector(96, 96), size * 4);
+        }
+        finally { pin.Free(); }
     }
 }

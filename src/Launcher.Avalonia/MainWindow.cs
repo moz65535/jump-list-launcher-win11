@@ -429,7 +429,8 @@ public sealed partial class MainWindow : Window
         var item = new Item
         {
             Name = dialog.NameValue, Target = dialog.TargetValue, Arguments = dialog.ArgumentsValue,
-            WorkingDirectory = dialog.DirectoryValue, RunAsAdministrator = dialog.RunAsAdministratorValue
+            WorkingDirectory = dialog.DirectoryValue, RunAsAdministrator = dialog.RunAsAdministratorValue,
+            CustomIcon = dialog.CustomIconValue
         };
         AddItems(group, [item]);
     }
@@ -471,12 +472,12 @@ public sealed partial class MainWindow : Window
     {
         if (!CanEdit() || groups.SelectedItem is not Group group || SingleSelectedItem is not { Kind: "Task" } item) return; var dialog = new EditDialog("アイテムを編集", item.Name, item, true);
         if (!await dialog.ShowDialog<bool>(this) || !CanEdit() || !settings.Groups.Contains(group) || !group.Items.Contains(item)) return;
-        var previous = (item.Name, item.Target, item.Arguments, item.WorkingDirectory, item.RunAsAdministrator);
-        (item.Name, item.Target, item.Arguments, item.WorkingDirectory, item.RunAsAdministrator) =
-            (dialog.NameValue, dialog.TargetValue, dialog.ArgumentsValue, dialog.DirectoryValue, dialog.RunAsAdministratorValue);
+        var previous = (item.Name, item.Target, item.Arguments, item.WorkingDirectory, item.RunAsAdministrator, item.CustomIcon);
+        (item.Name, item.Target, item.Arguments, item.WorkingDirectory, item.RunAsAdministrator, item.CustomIcon) =
+            (dialog.NameValue, dialog.TargetValue, dialog.ArgumentsValue, dialog.DirectoryValue, dialog.RunAsAdministratorValue, dialog.CustomIconValue);
         if (!Save())
         {
-            (item.Name, item.Target, item.Arguments, item.WorkingDirectory, item.RunAsAdministrator) = previous;
+            (item.Name, item.Target, item.Arguments, item.WorkingDirectory, item.RunAsAdministrator, item.CustomIcon) = previous;
             return;
         }
         if (ReferenceEquals(groups.SelectedItem, group)) RefreshItems(item);

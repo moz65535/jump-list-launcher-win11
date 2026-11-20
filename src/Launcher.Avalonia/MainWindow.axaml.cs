@@ -118,7 +118,7 @@ public sealed partial class MainWindow
         };
         if (item.Kind == "Task")
         {
-            var icon = BuildItemIcon(item.Target, item.ShellParsingName);
+            var icon = BuildItemIcon(item.Target, item.ShellParsingName, item.CustomIcon);
             Grid.SetColumn(icon, 1);
             row.Children.Add(icon);
         }

@@ -11,6 +11,8 @@ public enum LauncherDisplayMode { Tasks, CustomCategory, MultipleCategories }
 [JsonConverter(typeof(JsonStringEnumConverter<JumpListItemVisibility>))]
 public enum JumpListItemVisibility { Visible, Excluded, RestorePending }
 
+public sealed record ItemIcon(string Path, int Index = 0);
+
 public sealed class Item
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -23,6 +25,8 @@ public sealed class Item
     public string WorkingDirectory { get; set; } = "";
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RunAsAdministrator { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ItemIcon? CustomIcon { get; set; }
     public int Order { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public JumpListItemVisibility JumpListVisibility { get; set; }

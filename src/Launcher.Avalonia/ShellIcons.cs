@@ -20,9 +20,10 @@ internal static class ShellIcons
             uri.IsWellFormedOriginalString() && Path.IsPathFullyQualified(uri.LocalPath) ? uri.LocalPath : null;
     }
 
-    internal static byte[]? ReadPixels(string target, string? shellParsingName)
+    internal static byte[]? ReadPixels(string target, string? shellParsingName, ItemIcon? customIcon = null)
     {
         if (!OperatingSystem.IsWindows()) return null;
+        if (customIcon is not null && ReadCustomPixels(customIcon) is { } pixels) return pixels;
         using var com = new ComApartment(0);
         if (!com.Usable) return null;
         try
@@ -72,9 +73,45 @@ internal static class ShellIcons
         { return null; }
     }
 
-    internal static (string Path, int Index)? JumpListLocation(string target, string? shellParsingName)
+    internal static byte[]? ReadCustomPixels(ItemIcon selection)
+    {
+        nint icon = ExtractCustomIcon(selection);
+        if (icon == 0) return null;
+        try { return Render(icon); }
+        finally { DestroyIcon(icon); }
+    }
+
+    private static nint ExtractCustomIcon(ItemIcon selection)
+    {
+        string path = selection.Path;
+        if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(path) ||
+            path.Length > ShellInterop.Core.JumpLists.JumpListValidator.MaxPathLength ||
+            !Path.IsPathFullyQualified(path) || path.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+            path.StartsWith(@"\\.\", StringComparison.Ordinal) || path.Any(char.IsControl) ||
+            path.IndexOfAny(['"', '<', '>', '|', '*', '?']) >= 0 ||
+            path.Contains(".." + Path.DirectorySeparatorChar) || path.Contains(".." + Path.AltDirectorySeparatorChar))
+            return 0;
+
+        string extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension is not (".ico" or ".exe" or ".dll") || selection.Index < 0 ||
+            (extension == ".ico" && selection.Index != 0) || !File.Exists(path))
+            return 0;
+
+        return ExtractResourceIcon(path, selection.Index, large: true);
+    }
+
+    internal static (string Path, int Index)? JumpListLocation(string target, string? shellParsingName, ItemIcon? customIcon = null)
     {
         if (!OperatingSystem.IsWindows()) return null;
+        if (customIcon is not null)
+        {
+            nint icon = ExtractCustomIcon(customIcon);
+            if (icon != 0)
+            {
+                DestroyIcon(icon);
+                return (customIcon.Path, customIcon.Index);
+            }
+        }
         using var com = new ComApartment(0);
         if (!com.Usable) return null;
         try

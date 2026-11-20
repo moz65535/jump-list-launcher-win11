@@ -1,7 +1,9 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 namespace Launcher.AvaloniaApp;
 internal sealed class EditDialog : Window
@@ -16,6 +18,7 @@ internal sealed class EditDialog : Window
     internal string TargetValue => target.Text?.Trim() ?? "";
     internal string ArgumentsValue => arguments.Text ?? "";
     internal string DirectoryValue => directory.Text?.Trim() ?? "";
+    internal ItemIcon? CustomIconValue { get; private set; }
     internal bool RunAsAdministratorValue => runAsAdministrator.IsChecked == true;
     internal EditDialog(string title, string initialName, Item? item = null, bool isItem = false, bool selectInitialName = false)
     {
@@ -47,6 +50,7 @@ internal sealed class EditDialog : Window
             UpdateElevationAvailability();
             target.TextChanged += (_, _) => UpdateElevationAvailability();
         }
+        if (isItem) AddIconEditor(panel, item?.CustomIcon);
         panel.Children.Add(error);
         var ok = new Button { Content = "保存", IsDefault = true };
         var cancel = new Button { Content = "キャンセル", IsCancel = true };
@@ -54,6 +58,8 @@ internal sealed class EditDialog : Window
         {
             try
             {
+                if (isItem && iconPath is not null && CustomIconValue is null)
+                    throw new ArgumentException("アイコンのインデックスには 0 以上の整数を入力してください。");
                 if (isItem && item?.ShellParsingName is null)
                 {
                     var input = ExecutableInput.Parse(target.Text, arguments.Text);
@@ -79,6 +85,127 @@ internal sealed class EditDialog : Window
         };
         cancel.Click += (_, _) => Close(false);
         panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { ok, cancel } }); Content = panel;
+    }
+
+    private string? iconPath;
+
+    private void AddIconEditor(StackPanel panel, ItemIcon? initial)
+    {
+        iconPath = initial?.Path;
+        var pathLabel = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
+        var choose = new Button { Content = "アイコンファイルを選択…" };
+        var reset = new Button { Content = "自動取得に戻す" };
+        var index = new TextBox { Text = FormatIndex(initial?.Index ?? 0), Width = 100 };
+        global::Avalonia.Automation.AutomationProperties.SetName(index, "アイコンのインデックス");
+        var indexRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            Children = { new TextBlock { Text = "アイコンのインデックス（0 始まり）", VerticalAlignment = VerticalAlignment.Center }, index }
+        };
+        var preview = new Image { Width = 32, Height = 32 };
+        var feedback = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        var previewRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { preview, feedback } };
+        panel.Children.Add(new TextBlock { Text = "アイコン" });
+        panel.Children.Add(pathLabel);
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { choose, reset } });
+        panel.Children.Add(indexRow);
+        panel.Children.Add(previewRow);
+
+        Bitmap? bitmap = null;
+        int generation = 0;
+        bool closed = false;
+        Closed += (_, _) => { closed = true; ClearPreview(); };
+        Opened += async (_, _) => await RefreshPreview();
+        index.TextChanged += async (_, _) => await RefreshPreview(debounce: true);
+        reset.Click += async (_, _) =>
+        {
+            iconPath = null;
+            await RefreshPreview();
+        };
+        choose.Click += async (_, _) =>
+        {
+            choose.IsEnabled = false;
+            try
+            {
+                var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = "アイコンファイルを選択",
+                    FileTypeFilter = [new FilePickerFileType("アイコンファイル（ICO、EXE、DLL）") { Patterns = ["*.ico", "*.exe", "*.dll"] }]
+                });
+                using var file = files.FirstOrDefault();
+                if (closed || file is null) return;
+                string? path = file.TryGetLocalPath();
+                if (path is null || Path.GetExtension(path).ToLowerInvariant() is not (".ico" or ".exe" or ".dll"))
+                {
+                    error.Text = "ファイルシステム上の ICO、EXE、DLL を選択してください。";
+                    return;
+                }
+                // Keep the index when reselecting the same source to refresh its preview.
+                bool changed = !string.Equals(iconPath, path, StringComparison.OrdinalIgnoreCase);
+                iconPath = path;
+                if (changed) index.Text = FormatIndex(0);
+                error.Text = "";
+                await RefreshPreview();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException
+                or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException)
+            {
+                error.Text = "アイコンファイルを選択できません: " + ex.Message;
+            }
+            finally { choose.IsEnabled = true; }
+        };
+
+        static string FormatIndex(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+        void ClearPreview()
+        {
+            preview.Source = null;
+            bitmap?.Dispose();
+            bitmap = null;
+        }
+
+        async Task RefreshPreview(bool debounce = false)
+        {
+            if (closed) return;
+            int request = ++generation;
+            ClearPreview();
+
+            string? path = iconPath;
+            pathLabel.Text = path ?? "自動取得";
+            ToolTip.SetTip(pathLabel, path);
+            reset.IsEnabled = path is not null;
+            indexRow.IsVisible = path is not null && !Path.GetExtension(path).Equals(".ico", StringComparison.OrdinalIgnoreCase);
+            previewRow.IsVisible = path is not null;
+            CustomIconValue = null;
+            if (path is null) return;
+
+            int value = 0;
+            if (indexRow.IsVisible &&
+                (!int.TryParse(index.Text, NumberStyles.None, CultureInfo.InvariantCulture, out value) || value < 0))
+            {
+                feedback.Text = "0 以上の整数を入力してください。";
+                return;
+            }
+
+            var selection = new ItemIcon(path, value);
+            CustomIconValue = selection;
+            feedback.Text = "読み込み中…";
+            if (debounce) await Task.Delay(150);
+            if (closed || request != generation) return;
+            try
+            {
+                var pixels = await Task.Run(() => ShellIcons.ReadCustomPixels(selection));
+                if (closed || request != generation) return;
+                if (pixels is not null) bitmap = IconBitmap.Create(pixels);
+                preview.Source = bitmap;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Icon preview could not be displayed: " + ex.Message);
+            }
+            if (!closed && request == generation)
+                feedback.Text = bitmap is null ? "アイコンを取得できません。自動取得を使用します。" : "プレビュー";
+        }
     }
 
     private void UpdateElevationAvailability()
