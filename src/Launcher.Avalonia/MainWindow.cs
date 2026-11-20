@@ -205,7 +205,12 @@ public sealed partial class MainWindow : Window
 #endif
         groups.SelectionChanged += (_, _) => { if (!refreshing) SelectionChanged(); };
         RefreshGroups(settings.Groups.FirstOrDefault(g => g.Id == settings.SelectedGroupId) ?? settings.Groups.OrderBy(g => g.Order).FirstOrDefault());
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+        // Save the initial selection before a Shell update can read the settings snapshot.
+        SelectionChanged(persist: canSave && store.Revision.Length == 0);
+#else
         SelectionChanged(persist: false);
+#endif
         ipc = new AppIpc(Program.Pipe, action => Dispatcher.UIThread.Post(action), command =>
         {
             if (command.Verb == "run-item" && command.ItemId is Guid id) { ShowError(RunItemService.TryRun(id, store) ?? ""); }
