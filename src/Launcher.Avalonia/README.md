@@ -9,10 +9,14 @@ Avalonia と ShellChecks は NuGet.org の `ShellInterop.Core` と `ShellInterop
 `dotnet build src/Launcher.Avalonia/Launcher.Avalonia.csproj -c Debug` は既定の `Disabled` ビルドです。実 Shell 操作は無効です。Debug／Release と次のモード指定は独立しています。
 
 - `-p:LauncherShellMode=DevelopmentVm` は承認済みの専用 VM 用です。既存の `VmGate.local.json` をビルド時に必要とします。実 Shell 操作には `--shell-vm` 起動と GATE1 の通過が必要です。
-- `-p:LauncherShellMode=General` は一般配布向けです。非昇格の対話セッションで、正式配置・専用リンク・現在ユーザー・設定と owner の照合、操作ロック取得、未解決 journal がないことを確認してから操作します。AUMID は `Moz.JumpListLauncher.Avalonia.General`。削除は有効な成功履歴と明示確認が必要です。自動同期は毎起動 OFF です。
+- `-p:LauncherShellMode=General` は一般配布向けです。Shell 操作は非昇格の対話セッションで、現在のユーザー・セッション、General の AUMID `Moz.JumpListLauncher.Avalonia.General`、保存済み設定を確認して実行します。削除は有効な成功履歴と明示確認が必要です。自動同期は毎起動 OFF です。
 - `-p:LauncherShellMode=GeneralShellTest` は使い捨て Windows の限定試験専用です。実操作の候補にするにはビルド時に `-p:GeneralShellTestGuestSid=<専用標準ユーザーの SID>` と `-p:GeneralShellTestGuestSessionId=<実測した対話 SessionId>` を指定します。SessionId は先頭ゼロのない正の Int32 が必須です。SID 未指定時と、SID または SessionId が実行環境と一致しない場合は実操作を拒否します。ゲストの正式配置、専用リンク、設定、owner と、owner と同じディレクトリに事前作成した通常ファイル `operation.lock` が必要です。Shell 更新は明示操作だけです。削除・再表示・自動同期は無効です。
 
-General の専用リンク仕様は、現在のユーザーの Programs フォルダーにある `JumpList Launcher Avalonia.lnk`、上記 AUMID、現在の Launcher EXE、空の引数、EXE の親ディレクトリを作業ディレクトリとする構成です。アプリはリンクを読み取りで照合します。正式 EXE は `%LOCALAPPDATA%\Programs\JumpListLauncher.Avalonia.General\app\Launcher.Avalonia.exe`。通常 General は事前作成された `shell/operation.lock` と、そのファイル・親ディレクトリの実体を記録した version 2 の owner を必要とします。セットアップ手順は `../Launcher.Avalonia.Setup/SETUP.txt` を参照してください。旧 owner の自動移行や未解決 journal の自動削除は行いません。ZIP 更新時は全セッションでアプリを終了してください。
+General のインストール先は選択できます。アプリは EXE の配置場所で起動や Shell 操作の可否を判定しません。JumpList の項目には実行中の Launcher EXE を起動先として設定します。MSI は現在のユーザーの Programs フォルダーに、General の AUMID を持つ `JumpList Launcher Avalonia.lnk` を作成します。リンクは Launcher EXE を引数なしで起動し、作業ディレクトリは EXE の親です。リンクの有無や属性はアプリの Shell 操作の許可条件に含まれません。
+
+General は旧 Setup の `owner.json` と `operation.lock` による所有確認を行わず、旧 `deployment.json` が残っていても Shell 操作を拒否しません。設定保存と Shell 操作にはユーザー単位の Mutex を使い、設定保存前に改訂を照合します。Shell 操作が未実行、または状態不変と確認できた失敗では、その操作の journal を終了して再試行できます。結果が不明な場合や Publisher の停止を確認できない場合は `shell/shell-operation.json` を保持し、Shell 変更と設定保存を停止します。GUI 起動と設定読み込みは可能です。設定保存が一時的な競合で保留された場合は編集内容を画面に保持し、「設定の保存を再試行」から保存できます。
+
+削除には同じユーザーと AUMID での発行成功履歴 `shell/last-publication.json` と明示確認が必要です。旧 Setup の owner の履歴は参照しないため、この版で発行が成功してから削除できます。
 
 Avalonia の中間・最終出力は `obj/<モード>/` と `bin/<モード>/` に分かれます。ShellChecks の既定は DevelopmentVm の Fake 回帰です。General の確認には ShellChecks のビルドにも `-p:LauncherShellMode=General` を指定します。
 
@@ -57,7 +61,7 @@ JSON は操作ミスを抑えるための人の申告であり、ホストの Ge
 
 ## APP-12: グループ内の並べ替え
 
-アイテムを選び「上へ」「下へ」で隣接する項目と入れ替える。移動後も同じ項目を選択し、既存の `Order` を現在のグループ内だけで付け直して保存する。保存に失敗した場合は順序を戻し、編集・保存を停止する。JumpListではナビゲーション3項目の後に保存順でアイテムを並べる。自動同期がOFFならShellに書き込まず、ONなら保存成功後に既存の安全な同期経路で反映する。実Explorerの表示順はVMで別途確認する。
+アイテムを選び「上へ」「下へ」で隣接する項目と入れ替える。移動後も同じ項目を選択し、既存の `Order` を現在のグループ内だけで付け直して保存する。General で一時的な競合により保存が保留された場合は、新しい順序を画面に保持し、競合解消後に再保存できます。保存を続けられない異常では順序を戻し、編集・保存を停止します。JumpListではナビゲーション3項目の後に保存順でアイテムを並べる。自動同期がOFFならShellに書き込まず、ONなら保存成功後に既存の安全な同期経路で反映する。実Explorerの表示順はVMで別途確認する。
 
 
 ## APP-13: 区切り線
