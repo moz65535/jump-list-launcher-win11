@@ -15,7 +15,7 @@ internal static class Program
 #if LAUNCHER_DEVELOPMENT_VM || LAUNCHER_GENERAL
     internal static bool IdentityOk { get; private set; }
 #endif
-#if LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL_SHELL_TEST
     internal static GeneralFileIdentity? LaunchImage { get; private set; }
 #endif
 #if LAUNCHER_DEVELOPMENT_VM
@@ -45,23 +45,6 @@ internal static class Program
         string? coldError = null;
         try
         {
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
-            using var runningImage = new GeneralFileLease();
-            if (string.Equals(Environment.ProcessPath, GeneralShellSetup.InstalledImage(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)), StringComparison.OrdinalIgnoreCase))
-            {
-                try
-                {
-                    using var startup = new GeneralFileLease();
-                    startup.AcquireOperation(SettingsStore.DefaultPath);
-                    GeneralFileLease.RequireNoDeployment(SettingsStore.DefaultPath);
-                    LaunchImage = runningImage.Hold(Environment.ProcessPath!);
-                    runningImage.Verify();
-                }
-                catch (Exception ex) when (ex is ShellRefusedException || GeneralShellSetup.IsReadFailure(ex))
-                { Environment.ExitCode = 1; return; }
-            }
-#endif
             if (args.Length == 0)
             {
 #if LAUNCHER_DEVELOPMENT_VM || LAUNCHER_GENERAL

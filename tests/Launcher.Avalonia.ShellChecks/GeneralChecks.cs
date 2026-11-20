@@ -1,3 +1,308 @@
+#if !LAUNCHER_GENERAL_SHELL_TEST
+using Launcher.AvaloniaApp;
+using ShellInterop.Core.JumpLists;
+using System.Text.Json;
+
+if (args is ["--admin-item-checks"])
+{
+    AdminItemChecks.Run();
+    return;
+}
+
+var root = Directory.CreateTempSubdirectory("jll-general-check-");
+try
+{
+    string settingsPath = Path.Combine(root.FullName, "data", "settings.json");
+    string shellPath = Path.Combine(root.FullName, "data", "shell");
+    string journal = Path.Combine(shellPath, "shell-operation.json");
+    string history = Path.Combine(shellPath, "last-publication.json");
+    string executable = Environment.ProcessPath!;
+    string oldInstallPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Programs", ShellProfile.SettingsDirectory, "app", "Launcher.Avalonia.exe");
+    Require(!string.Equals(executable, oldInstallPath, StringComparison.OrdinalIgnoreCase), "validation must run outside the old install path");
+
+    var store = new SettingsStore(settingsPath);
+    var settings = store.Load();
+    Require(settings.Groups.Count > 0 && !File.Exists(settingsPath), "clean settings load");
+    store.Save(settings);
+    Require(File.Exists(settingsPath) && !Directory.Exists(shellPath), "initial save required Shell markers");
+    Require(ShellProfile.ParseCommand(["--aumid", "Fixture.Other"]) is null &&
+        ShellProfile.ParseCommand(["--shell-vm"]) is null, "foreign command-line profile");
+
+    var secondStore = new SettingsStore(settingsPath);
+    var secondSettings = secondStore.Load();
+    settings.Groups[0].Name = "first writer";
+    secondSettings.Groups[0].Name = "second writer";
+    using (var start = new Barrier(2))
+    {
+        Task<bool> Save(SettingsStore target, Settings value) => Task.Run(() =>
+        {
+            start.SignalAndWait();
+            try { target.Save(value); return true; }
+            catch (IOException) { return false; }
+        });
+        var saves = await Task.WhenAll(Save(store, settings), Save(secondStore, secondSettings));
+        Require(saves.Count(success => success) == 1, "concurrent settings writes");
+        var staleStore = saves[0] ? secondStore : store;
+        var staleSettings = saves[0] ? secondSettings : settings;
+        try { staleStore.Save(staleSettings); throw new Exception("stale settings were saved"); }
+        catch (IOException) { }
+        Require(store.Load().Groups[0].Name == (saves[0] ? "first writer" : "second writer"),
+            "concurrent save corrupted data");
+    }
+
+    var item = store.LoadExisting().Groups[0].Items[0];
+    Require(ShellProfile.ParseCommand(["--run-item", item.Id.ToString("N")]) == "run-item " + item.Id.ToString("N"),
+        "cold command parse");
+    Item? launched = null;
+    Require(RunItemService.TryRun(item.Id, store, value => launched = value) is null &&
+        launched?.Id == item.Id, "cold run-item uses saved item");
+    Require(RunItemService.TryRun(Guid.NewGuid(), store, _ => throw new Exception("unknown item launched")) is not null,
+        "unknown item rejected");
+
+    string pipe = Launcher.AvaloniaApp.Program.IpcName + ".check." + Guid.NewGuid().ToString("N");
+    var received = new TaskCompletionSource<IpcCommand>(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using (var ipc = new AppIpc(pipe, action => action(), command => received.TrySetResult(command)))
+    using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+    {
+        string command = "run-item " + item.Id.ToString("N");
+        Require(await AppIpc.SendAsync(pipe, command, timeout.Token) &&
+            await received.Task.WaitAsync(timeout.Token) == new IpcCommand("run-item", item.Id), "same-user IPC handoff");
+    }
+
+    Directory.CreateDirectory(shellPath);
+    string marker = Path.Combine(shellPath, "deployment.json");
+    File.WriteAllText(marker, "legacy Setup left this file");
+    Require(store.Load().Groups.Count > 0, "legacy deployment marker blocked ordinary settings load");
+
+    var publisher = new FakePublisher();
+    int publisherCount = 0;
+    bool permitted = true;
+    string processAppId = ShellProfile.AppId;
+    var session = new ShellSession(settingsPath,
+        () => processAppId,
+        () => { if (!permitted) throw new ShellRefusedException(ShellRefusal.OperationNotPermitted); },
+        () => { publisherCount++; return publisher; });
+    var definition = ShellUpdates.CreateDefinition(null, executable);
+    session.CheckConditions();
+    await Refused(() => session.DeleteAsync(true), ShellRefusal.DeleteNotConfirmed);
+    ExpectRefused(() => session.PrepareDelete(), ShellRefusal.SuccessfulUpdateRequired);
+    await Refused(() => session.ExecuteAsync(new("Fixture.Other", []), true), ShellRefusal.AppIdentityMismatch);
+    permitted = false;
+    await Refused(() => session.ExecuteAsync(definition, true), ShellRefusal.OperationNotPermitted);
+    permitted = true;
+    processAppId = "Fixture.Other";
+    ExpectRefused(() => session.CheckConditions(), ShellRefusal.AppIdentityMismatch);
+    await Refused(() => session.ExecuteAsync(definition, true), ShellRefusal.AppIdentityMismatch);
+    processAppId = ShellProfile.AppId;
+    Require(publisherCount == 0, "refused operation reached publisher");
+
+    await Refused(() => session.ExecuteAsync(definition, true, "stale revision"), ShellRefusal.InvalidConfiguration);
+    var active = session.ExecuteAsync(definition, true, store.Revision);
+    Require(File.Exists(journal) && publisherCount == 1, "journal not created before publisher");
+    await Refused(() => session.ExecuteAsync(definition, true), ShellRefusal.ExistingOperationPending);
+    try { store.Save(store.Load()); throw new Exception("save accepted during Shell operation"); }
+    catch (IOException) { }
+    publisher.Complete();
+    Require((await active).Succeeded && !File.Exists(journal) && File.Exists(history), "publication history");
+
+    var confirmation = session.PrepareDelete();
+    await Refused(() => session.DeleteAsync(false, confirmation), ShellRefusal.DeleteNotConfirmed);
+    await Refused(() => session.DeleteAsync(true, confirmation with { PublicationId = Guid.NewGuid() }),
+        ShellRefusal.DeleteNotConfirmed);
+    publisher = new FakePublisher();
+    var deleting = session.DeleteAsync(true, confirmation);
+    publisher.Complete();
+    Require((await deleting).Succeeded && publisher.DeletedAppId == ShellProfile.AppId && !File.Exists(history),
+        "valid deletion without shortcut setup and with a legacy deployment marker");
+    ExpectRefused(() => session.PrepareDelete(), ShellRefusal.SuccessfulUpdateRequired);
+
+    File.WriteAllText(history, JsonSerializer.Serialize(new { UserSid = "someone-else", AppId = ShellProfile.AppId, Id = Guid.NewGuid() }));
+    ExpectRefused(() => session.PrepareDelete(), ShellRefusal.SuccessfulUpdateRequired);
+    string foreignHistory = File.ReadAllText(history);
+    publisher = new FakePublisher();
+    var pending = session.ExecuteAsync(definition, true);
+    publisher.Complete(new()
+    {
+        Status = JumpListApplyStatus.RemovedDestinationsPending,
+        ShellState = JumpListShellState.Unchanged
+    });
+    Require(ShellSession.IsPending(await pending) && !File.Exists(journal) &&
+        File.ReadAllText(history) == foreignHistory, "known unchanged modified publication history");
+
+    publisher = new FakePublisher();
+    var failed = session.ExecuteAsync(definition, true);
+    publisher.Complete(new() { Status = JumpListApplyStatus.UnknownState, ShellState = JumpListShellState.Unknown });
+    Require(!(await failed).Succeeded && File.Exists(journal), "uncertain Shell operation cleared journal");
+    Require(store.Load().Groups.Count > 0, "pending journal blocked settings load");
+    await Refused(() => session.ExecuteAsync(definition, true), ShellRefusal.ExistingOperationPending);
+    File.Delete(journal); // Isolated fixture only.
+    Require(File.ReadAllText(marker) == "legacy Setup left this file" &&
+        !File.Exists(Path.Combine(shellPath, "owner.json")) && !File.Exists(Path.Combine(shellPath, "operation.lock")),
+        "legacy markers were modified or created");
+    await CheckRecovery(settingsPath, journal, history, executable);
+    Console.WriteLine("PASS: General settings, concurrent writers, IPC, cold run-item, Fake Shell safety and failure recovery");
+}
+finally
+{
+    var path = Path.GetFullPath(root.FullName);
+    if (Path.GetDirectoryName(path) != Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())) ||
+        !Path.GetFileName(path).StartsWith("jll-general-check-", StringComparison.Ordinal))
+        throw new InvalidOperationException("Test cleanup target is outside the expected temporary directory.");
+    root.Delete(recursive: true);
+}
+
+static async Task CheckRecovery(string settingsPath, string journal, string history, string executable)
+{
+    var store = new SettingsStore(settingsPath);
+    var edited = store.Load();
+    var stale = new SettingsStore(settingsPath);
+    var staleEdit = stale.Load();
+    edited.Groups[0].Name = "keep this unsaved edit";
+    string originalSettings = File.ReadAllText(settingsPath);
+
+    var publisher = new FakePublisher();
+    bool refuseBeforeDispatch = false;
+    Func<IJumpListPublisher> factory = () => publisher;
+    var session = new ShellSession(settingsPath, () =>
+        refuseBeforeDispatch && File.Exists(journal) ? null : ShellProfile.AppId, () => { }, () => factory());
+    var updates = new ShellUpdates(edited, store, _ => { }, () => session);
+    var definition = ShellUpdates.CreateDefinition(null, executable);
+
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var held = Task.Run(() => new GeneralShellState(settingsPath).WithUserMutex(() =>
+    {
+        entered.SetResult();
+        release.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+        return true;
+    }));
+    try
+    {
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(!await updates.UpdateAsync(null), "Shell update ignored cross-session interlock");
+        Require(store.SaveOrDefer(edited) is not null && File.ReadAllText(settingsPath) == originalSettings &&
+            edited.Groups[0].Name == "keep this unsaved edit", "deferred save lost or wrote edits");
+    }
+    finally { release.TrySetResult(); await held; }
+
+    using (File.Open(settingsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+    {
+        Require(store.SaveOrDefer(edited) is not null && File.ReadAllText(settingsPath) == originalSettings,
+            "sharing conflict overwrote the saved settings");
+    }
+    Require(store.SaveOrDefer(edited) is null && store.LoadExisting().Groups[0].Name == edited.Groups[0].Name,
+        "the same edit could not be saved after contention");
+    try { stale.SaveOrDefer(staleEdit); throw new Exception("stale edit was saved or deferred"); }
+    catch (IOException) { }
+    Require(stale.LoadExisting().Groups[0].Name == edited.Groups[0].Name, "stale edit overwrote newer data");
+
+    string originalHistory = File.ReadAllText(history);
+    refuseBeforeDispatch = true;
+    Require(!await updates.UpdateAsync(null) && !File.Exists(journal) && publisher.ApplyCount == 0 &&
+        publisher.State == JumpListPublisherState.Stopped, "failed preflight left a journal or submitted work");
+    refuseBeforeDispatch = false;
+
+    factory = () => throw new IOException("fixture publisher construction failure");
+    Require(!await updates.UpdateAsync(null) && !File.Exists(journal), "failed publisher construction left a journal");
+    factory = () => publisher;
+
+    var unchanged = new JumpListApplyResult
+    {
+        Status = JumpListApplyStatus.TaskCreationFailed, ShellState = JumpListShellState.Unchanged,
+        Error = new(JumpListFailurePhase.CreateTask, null, "fixture pre-commit failure with successful abort")
+    };
+    publisher = new FakePublisher();
+    publisher.Complete(unchanged);
+    Require(!await updates.UpdateAsync(null) && !File.Exists(journal) && publisher.ApplyCount == 1 &&
+        File.ReadAllText(history) == originalHistory, "confirmed unchanged failure affected journal or history");
+
+    publisher = new FakePublisher();
+    publisher.Complete();
+    Require(await updates.UpdateAsync(null) && publisher.ApplyCount == 1 && !File.Exists(journal),
+        "the same ShellUpdates did not recover");
+
+    var confirmation = session.PrepareDelete();
+    string publication = File.ReadAllText(history);
+    publisher = new FakePublisher();
+    publisher.Complete(new()
+    {
+        Status = JumpListApplyStatus.DeleteFailed, ShellState = JumpListShellState.Unchanged,
+        Error = new(JumpListFailurePhase.CreateList, null, "fixture failure before DeleteList")
+    });
+    Require(!await updates.DeleteAsync(true, confirmation) && !File.Exists(journal) &&
+        File.ReadAllText(history) == publication, "confirmed unmodified deletion failure affected journal or history");
+
+    publisher = new FakePublisher();
+    publisher.Complete(new() { Status = JumpListApplyStatus.UnknownState, ShellState = JumpListShellState.Unchanged });
+    Require(!await updates.UpdateAsync(null) && File.Exists(journal) && !await updates.UpdateAsync(null),
+        "Unchanged without an established phase bypassed the journal");
+    File.Delete(journal); // Isolated fixture only.
+
+    publisher = new FakePublisher { TimeoutShutdown = true };
+    publisher.Complete(unchanged);
+    await Refused(() => session.ExecuteAsync(definition, true), ShellRefusal.StateUnknown);
+    Require(File.Exists(journal) && store.Load().Groups.Count > 0 && store.SaveOrDefer(edited) is not null,
+        "unconfirmed shutdown did not protect the journal and settings");
+}
+
+static void Require(bool condition, string scenario)
+{
+    if (!condition) throw new Exception(scenario);
+}
+
+static void ExpectRefused(Action execute, ShellRefusal reason) =>
+    Refused(() => { execute(); return Task.CompletedTask; }, reason).GetAwaiter().GetResult();
+
+static async Task Refused(Func<Task> execute, ShellRefusal reason)
+{
+    try { await execute(); }
+    catch (ShellRefusedException ex) when (ex.Reason == reason) { return; }
+    throw new Exception("Expected refusal: " + reason);
+}
+
+sealed class FakePublisher : IJumpListPublisher
+{
+    private readonly TaskCompletionSource<JumpListApplyResult> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public JumpListPublisherState State { get; private set; } = JumpListPublisherState.Running;
+    internal string? DeletedAppId { get; private set; }
+    internal int ApplyCount { get; private set; }
+    internal bool TimeoutShutdown { get; init; }
+
+    internal void Complete(JumpListApplyResult? outcome = null) =>
+        result.SetResult(outcome ?? new() { Status = JumpListApplyStatus.Success, ShellState = JumpListShellState.Applied });
+
+    public Task<JumpListApplyResult> ApplyAsync(JumpListDefinition definition, CancellationToken cancellationToken = default)
+    {
+        ApplyCount++;
+        return result.Task;
+    }
+    public Task<JumpListApplyResult> DeleteListAsync(string? appUserModelId, CancellationToken cancellationToken = default)
+    {
+        DeletedAppId = appUserModelId;
+        return result.Task;
+    }
+
+    public Task<JumpListShutdownResult> ShutdownAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        if (!TimeoutShutdown) State = JumpListPublisherState.Stopped;
+        return Task.FromResult(new JumpListShutdownResult(!TimeoutShutdown, TimeoutShutdown, false, 0, TimeSpan.Zero));
+    }
+
+    public void Dispose() { }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+namespace Launcher.AvaloniaApp
+{
+    internal static class Program
+    {
+        internal const string IpcName = ShellProfile.IpcPrefix + ".IPC";
+        internal static bool ShellMode => true;
+        internal static bool IdentityOk => false;
+    }
+}
+#else
 using Launcher.AvaloniaApp;
 using ShellInterop.Core.JumpLists;
 using System.Text.Json;
@@ -198,3 +503,4 @@ namespace Launcher.AvaloniaApp
         internal static GeneralFileIdentity? LaunchImage => null;
     }
 }
+#endif

@@ -33,6 +33,11 @@
     <Compile Include="..\..\src\Launcher.Avalonia\GeneralShellHistory.cs" Link="GeneralShellHistory.cs" />
     <Compile Include="..\..\scripts\LauncherShortcut.cs" Link="LauncherShortcut.cs" />
   </ItemGroup>
+  <ItemGroup Condition="'$(LauncherShellMode)' == 'General'">
+    <Compile Remove="GeneralShellTestChecks.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\GeneralShellState.cs" Link="GeneralShellState.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\AppIpc.cs" Link="AppIpc.cs" />
+  </ItemGroup>
   <Target Name="RequireShellChecksMode" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(LauncherShellMode)' == 'Disabled'" Text="ShellChecks requires DevelopmentVm or General." />
   </Target>

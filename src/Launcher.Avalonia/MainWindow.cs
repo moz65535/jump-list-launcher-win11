@@ -17,6 +17,14 @@ public sealed partial class MainWindow : Window
     private readonly AutoShellSync sync = null!;
     private readonly Action refreshShellControls;
     private bool canSave = true, refreshing;
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+    private bool savePending;
+#endif
+    private bool CanUseShellSettings => canSave
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+        && !savePending
+#endif
+        ;
     private SettingsDialog? settingsDialog;
     private readonly AppIpc ipc; private bool closed, closing;
 #if LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_GENERAL_SHELL_TEST_DELETE
@@ -35,7 +43,7 @@ public sealed partial class MainWindow : Window
             saveStatus.Text = "設定の保存: 停止（読み込み失敗）";
             ShowError("設定を読み込めません。編集・保存は停止しています: " + ex.Message);
         }
-        shell = new ShellUpdates(settings, store, RecordShellStatus, canUseSettings: () => canSave);
+        shell = new ShellUpdates(settings, store, RecordShellStatus, canUseSettings: () => CanUseShellSettings);
 
         // Avalonia clears a recycled container's content before clearing its template.
         groups.ItemTemplate = new FuncDataTemplate<Group?>((group, _) => group is null ? null :
@@ -66,6 +74,9 @@ public sealed partial class MainWindow : Window
             () => shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied);
         ConnectItemDrop();
         openSettings.Click += async (_, _) => await ShowSettings();
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+        retrySave.Click += (_, _) => Save();
+#endif
 
         void RefreshShellButtons()
         {
@@ -74,13 +85,17 @@ public sealed partial class MainWindow : Window
             wasBusy = !idle;
             bool enabled = Program.ShellMode && idle && !closing;
             RefreshEditorButtons();
-            restoreItem.IsEnabled = enabled && canSave && SingleSelectedItem is { Kind: "Task" } item &&
+            restoreItem.IsEnabled = enabled && CanUseShellSettings && SingleSelectedItem is { Kind: "Task" } item &&
                 item.JumpListVisibility != JumpListItemVisibility.Visible;
 #if LAUNCHER_GENERAL_SHELL_TEST
             restoreItem.IsEnabled = false;
 #endif
             if (refreshItems) RefreshItems(items.Selection.SelectedItems.OfType<Item>().ToArray());
-            updateShell.IsEnabled = enabled && canSave;
+            updateShell.IsEnabled = enabled && CanUseShellSettings;
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+            retrySave.IsVisible = savePending;
+            retrySave.IsEnabled = canSave && idle && !closing;
+#endif
             if (settingsDialog is { } dialog)
             {
                 bool canDeleteShell = false;
@@ -155,7 +170,11 @@ public sealed partial class MainWindow : Window
             var confirmation = shell.PrepareDelete();
             RefreshShellButtons();
             if (confirmation is null) return;
+#if LAUNCHER_GENERAL_SHELL_TEST
             string target = confirmation.Setup.AppId + "\n" + confirmation.Setup.Executable.Path;
+#else
+            string target = ShellProfile.AppId + "\n" + confirmation.Executable;
+#endif
 #else
             bool eligible = shell.CheckDeleteConditions();
             RefreshShellButtons();
@@ -194,7 +213,24 @@ public sealed partial class MainWindow : Window
             else if (command.Verb == "previous") Move(-1);
             else if (command.Verb == "activate") { if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Show(); Activate(); }
         });
-        Closing += async (_, e) => { if (closed) return; e.Cancel = true; if (closing || deleting || (shell.IsBusy && !sync.Busy)) return; closing = true; await sync.StopAndWaitAsync(); await ipc.DisposeAsync(); closed = true; Close(); };
+        Closing += async (_, e) =>
+        {
+            if (closed) return;
+            e.Cancel = true;
+            if (closing || deleting || (shell.IsBusy && !sync.Busy)) return;
+            closing = true;
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+            if (savePending && !await EditDialog.Confirm(this, "保存されていない変更があります。破棄して閉じますか？"))
+            {
+                closing = false;
+                return;
+            }
+#endif
+            await sync.StopAndWaitAsync();
+            await ipc.DisposeAsync();
+            closed = true;
+            Close();
+        };
     }
     private string EffectiveDisplayText()
     {

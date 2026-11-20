@@ -1,5 +1,10 @@
 using ShellInterop.Core.JumpLists;
 using System.Text.Json;
+#if LAUNCHER_GENERAL_SHELL_TEST
+using DeleteConfirmation = Launcher.AvaloniaApp.GeneralShellOwner;
+#elif LAUNCHER_GENERAL
+using DeleteConfirmation = Launcher.AvaloniaApp.GeneralDeleteConfirmation;
+#endif
 namespace Launcher.AvaloniaApp;
 
 internal sealed class ShellUpdates
@@ -27,7 +32,9 @@ internal sealed class ShellUpdates
     internal bool MultipleCategoriesEmpty { get; private set; }
     internal bool IsBusy => busy;
     private bool busy;
+#if !LAUNCHER_GENERAL || LAUNCHER_GENERAL_SHELL_TEST
     private bool blocked;
+#endif
     internal enum GateResult { Unchecked, Pass, Blocked }
     internal GateResult GateState { get; private set; } = GateResult.Unchecked;
     internal string? LastCheckDetail { get; private set; }
@@ -39,7 +46,10 @@ internal sealed class ShellUpdates
 
     private bool CheckConditions(Action<ShellSession> check)
     {
-        if (busy || blocked) return false;
+        if (busy) return false;
+#if !LAUNCHER_GENERAL || LAUNCHER_GENERAL_SHELL_TEST
+        if (blocked) return false;
+#endif
 
         try
         {
@@ -57,9 +67,9 @@ internal sealed class ShellUpdates
         }
     }
 #if LAUNCHER_GENERAL && (!LAUNCHER_GENERAL_SHELL_TEST || LAUNCHER_GENERAL_SHELL_TEST_DELETE)
-    internal GeneralShellOwner? PrepareDelete()
+    internal DeleteConfirmation? PrepareDelete()
     {
-        GeneralShellOwner? confirmation = null;
+        DeleteConfirmation? confirmation = null;
         if (!CheckConditions(session => confirmation = session.PrepareDelete()))
             ReportRefusal("削除");
         return confirmation;
@@ -264,7 +274,7 @@ internal sealed class ShellUpdates
 
     internal async Task<bool> DeleteAsync(bool confirmed
 #if LAUNCHER_GENERAL
-        , GeneralShellOwner? confirmation = null
+        , DeleteConfirmation? confirmation = null
 #endif
     )
     {
@@ -309,7 +319,9 @@ internal sealed class ShellUpdates
 
     private void BlockOperations(string reason)
     {
+#if !LAUNCHER_GENERAL || LAUNCHER_GENERAL_SHELL_TEST
         blocked = true;
+#endif
         GateState = GateResult.Blocked;
         LastCheckDetail = reason;
     }

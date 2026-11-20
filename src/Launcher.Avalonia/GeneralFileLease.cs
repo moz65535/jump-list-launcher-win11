@@ -1,4 +1,4 @@
-#if LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL_SHELL_TEST || LAUNCHER_DEPLOYMENT_TOOL
 using Microsoft.Win32.SafeHandles;
 using System.ComponentModel;
 

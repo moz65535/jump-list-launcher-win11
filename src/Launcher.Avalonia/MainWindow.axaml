@@ -84,7 +84,8 @@
 
         <Border Grid.Row="2" Classes="rule" BorderThickness="0,1,0,0" Padding="20,10">
             <StackPanel Spacing="3">
-                <TextBlock x:Name="saveStatus" Text="設定の保存: 未実行" />
+                <TextBlock x:Name="saveStatus" Text="設定の保存: 未実行" TextWrapping="Wrap" />
+                <Button x:Name="retrySave" Content="設定の保存を再試行" IsVisible="False" />
                 <TextBlock x:Name="shellTarget" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="shellStatus" Text="Shell反映結果: 未確認" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="error" IsVisible="False" TextTrimming="CharacterEllipsis" />

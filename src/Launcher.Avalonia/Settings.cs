@@ -1,3 +1,6 @@
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+using System.Security.Cryptography;
+#endif
 using System.Text.Json;
 using System.Text.Json.Serialization;
 namespace Launcher.AvaloniaApp;
@@ -91,6 +94,31 @@ internal sealed class SettingsStore(string path)
 #if LAUNCHER_GENERAL
     private string? loadedRevision;
     internal string Revision => loadedRevision ?? "";
+#if !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+    internal Settings LoadForShell()
+    {
+        var (settings, revision) = ReadSnapshot();
+        RequireRevision(revision, Revision);
+        return settings;
+    }
+
+    internal void RequireRevision(string revision) => RequireRevision(ReadSnapshot().Revision, revision);
+
+    private (Settings Settings, string Revision) ReadSnapshot()
+    {
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("設定ファイルが再解析ポイントです。");
+
+        // A reader sees one complete version even when another session replaces the file.
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        string revision = Convert.ToHexString(SHA256.HashData(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length))));
+        buffer.Position = 0;
+        using var reader = new StreamReader(buffer);
+        return (Parse(reader.ReadToEnd()), revision);
+    }
+#else
     internal Settings LoadForShell()
     {
         using var lease = new GeneralFileLease();
@@ -101,7 +129,7 @@ internal sealed class SettingsStore(string path)
 
     internal void RequireRevision(string revision) =>
         RequireRevision(GeneralShellSetup.ReadIdentity(path, directory: false).ContentHash!, revision);
-
+#endif
     private static void RequireRevision(string observed, string revision)
     {
         if (observed != revision)
@@ -111,7 +139,11 @@ internal sealed class SettingsStore(string path)
     internal Settings LoadExisting()
     {
 #if LAUNCHER_GENERAL
+#if !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+        return ReadSnapshot().Settings;
+#else
         return Parse(File.ReadAllText(path));
+#endif
 #else
         if (!File.Exists(path)) throw new FileNotFoundException("保存済み設定が見つかりません。", path);
         return Load();
@@ -127,6 +159,20 @@ internal sealed class SettingsStore(string path)
     internal Settings Load()
     {
 #if LAUNCHER_GENERAL
+#if !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+        try
+        {
+            var (settings, revision) = ReadSnapshot();
+            loadedRevision = revision;
+            return settings;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            loadedRevision = null;
+            return Initial();
+        }
+#else
         try
         {
             using var lease = new GeneralFileLease();
@@ -141,6 +187,7 @@ internal sealed class SettingsStore(string path)
             return Initial();
         }
         catch (System.ComponentModel.Win32Exception ex) { throw new IOException("設定ファイルを照合できません。", ex); }
+#endif
 #else
         if (!File.Exists(path)) return Initial();
         return Parse(File.ReadAllText(path));
@@ -167,10 +214,53 @@ internal sealed class SettingsStore(string path)
             result.RemovedDestinationTrackingEnabled = true;
         return result;
     }
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+    // Keep the caller's edits in memory when the interlock or a sharing conflict prevents saving.
+    internal string? SaveOrDefer(Settings settings)
+    {
+        const int sharingViolation = unchecked((int)0x80070020);
+        try
+        {
+            Save(settings);
+            return null;
+        }
+        catch (IOException ex) when (ex.InnerException is ShellRefusedException
+            { Reason: ShellRefusal.ExistingOperationPending } || ex.HResult == sharingViolation)
+        {
+            return ex.Message;
+        }
+    }
+#endif
+
     internal void Save(Settings settings)
     {
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+        var state = new GeneralShellState(path);
+        try
+        {
+            state.WithUserMutex(() =>
+            {
+                state.RequireNoPendingOperation();
+                SaveCore(settings);
+                return true;
+            });
+        }
+        catch (ShellRefusedException ex) { throw new IOException(ex.Message, ex); }
+#else
+        SaveCore(settings);
+#endif
+    }
+
+    private void SaveCore(Settings settings)
+    {
         string directory = Path.GetDirectoryName(path)!;
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+        Directory.CreateDirectory(directory);
+        string? observed;
+        try { observed = ReadSnapshot().Revision; }
+        catch (FileNotFoundException) { observed = null; }
+        RequireRevision(observed ?? "", Revision);
+#elif LAUNCHER_DEPLOYMENT_TOOL
         using var lease = new GeneralFileLease();
         try { lease.AcquireOperation(path); GeneralFileLease.RequireNoDeployment(path); }
         catch (ShellRefusedException ex) { throw new IOException(ex.Message, ex); }
@@ -190,10 +280,20 @@ internal sealed class SettingsStore(string path)
         Directory.CreateDirectory(directory);
 #endif
         string temp = Path.Combine(directory, ".settings-" + Guid.NewGuid().ToString("N") + ".tmp");
+        bool created = false;
         try
         {
-            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { JsonSerializer.Serialize(stream, settings, Options); stream.Flush(true); }
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                JsonSerializer.Serialize(stream, settings, Options);
+                stream.Flush(true);
+            }
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+            string revision = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(temp)));
+            if (observed is not null) File.Replace(temp, path, null); else File.Move(temp, path);
+            loadedRevision = revision;
+#elif LAUNCHER_DEPLOYMENT_TOOL
             string revision = GeneralShellSetup.ReadIdentity(temp, directory: false).ContentHash!;
             lease.Release(path);
             if (observed is not null) File.Replace(temp, path, null); else File.Move(temp, path);
@@ -204,7 +304,7 @@ internal sealed class SettingsStore(string path)
             if (File.Exists(path)) ReplaceSavedSettings(temp); else File.Move(temp, path);
 #endif
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        finally { if (created && File.Exists(temp)) File.Delete(temp); }
     }
 
 #if !LAUNCHER_GENERAL

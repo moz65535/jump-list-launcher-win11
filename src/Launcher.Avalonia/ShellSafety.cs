@@ -28,7 +28,7 @@ internal sealed class ShellRefusedException(ShellRefusal reason) : InvalidOperat
     ShellRefusal.ExistingOperationPending => "別の Shell 操作が実行中か、未完了の journal が残っています。",
     ShellRefusal.StateUnknown => "Shell の状態を確認できません。",
     ShellRefusal.DeleteNotConfirmed => "削除には明示確認が必要です。",
-    ShellRefusal.SuccessfulUpdateRequired => "同じセットアップでの更新成功と正常終了を確認できません。",
+    ShellRefusal.SuccessfulUpdateRequired => "現在のユーザーと AUMID での発行成功と正常終了を確認できません。",
     _ => "現在の起動モードでは Shell 操作を利用できません。"
 })
 {

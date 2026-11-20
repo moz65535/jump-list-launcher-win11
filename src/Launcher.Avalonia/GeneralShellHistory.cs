@@ -1,3 +1,4 @@
+#if LAUNCHER_GENERAL_SHELL_TEST || LAUNCHER_DEPLOYMENT_TOOL
 using System.Text.Json;
 using System.Text.Json.Serialization;
 #if !LAUNCHER_DEPLOYMENT_TOOL
@@ -97,3 +98,4 @@ internal sealed class GeneralShellHistory(string directory)
     }
 #endif
 }
+#endif

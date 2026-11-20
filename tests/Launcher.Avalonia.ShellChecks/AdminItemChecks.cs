@@ -30,10 +30,6 @@ internal static class AdminItemChecks
         var item = new Item { Name = "Sample", Target = executable, Arguments = arguments, WorkingDirectory = root };
         var settings = new Settings { Groups = [new Group("Group") { Items = [item] }] };
         string path = Path.Combine(root, "settings.json");
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
-        string state = Directory.CreateDirectory(GeneralFileLease.StateDirectory(path)).FullName;
-        File.WriteAllBytes(Path.Combine(state, "operation.lock"), []);
-#endif
         var store = new SettingsStore(path);
         store.Save(settings);
 

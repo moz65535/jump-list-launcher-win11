@@ -10,12 +10,13 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
-#if !LAUNCHER_DEPLOYMENT_TOOL
+#if LAUNCHER_GENERAL_SHELL_TEST
 using ShellInterop.Core;
 #endif
 
 namespace Launcher.AvaloniaApp;
 
+#if LAUNCHER_GENERAL_SHELL_TEST || LAUNCHER_DEPLOYMENT_TOOL
 internal sealed record GeneralFileIdentity(string Path, ulong Volume, ulong FileIdLow, ulong FileIdHigh, string? ContentHash)
 {
     internal bool Matches(GeneralFileIdentity other) =>
@@ -30,7 +31,12 @@ internal sealed record GeneralShellSetup(string AppId, string UserSid, GeneralFi
     internal bool Matches(GeneralShellSetup other) => AppId == other.AppId && UserSid == other.UserSid &&
         Executable.Matches(other.Executable) && Shortcut.Matches(other.Shortcut) && SettingsDirectory.Matches(other.SettingsDirectory);
 
-#if !LAUNCHER_DEPLOYMENT_TOOL
+#else
+internal static class GeneralShellSetup
+{
+#endif
+
+#if LAUNCHER_GENERAL_SHELL_TEST
     internal static GeneralShellSetup Inspect()
     {
         var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
@@ -115,6 +121,7 @@ internal sealed record GeneralShellSetup(string AppId, string UserSid, GeneralFi
 #endif
 
 #if !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_DEPLOYMENT_TOOL
     internal static string InstalledImage(string localAppData) =>
         Path.Combine(localAppData, "Programs", ShellProfile.SettingsDirectory, "app", "Launcher.Avalonia.exe");
 
@@ -123,9 +130,9 @@ internal sealed record GeneralShellSetup(string AppId, string UserSid, GeneralFi
         !string.IsNullOrWhiteSpace(sid) && interactive && session > 0 && elevated == false &&
         IsLocalAbsolute(localAppData) && string.Equals(image, InstalledImage(localAppData), StringComparison.OrdinalIgnoreCase);
 
-    internal static bool IsGeneralUser() =>
-        string.Equals(Environment.ProcessPath, InstalledImage(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
-            StringComparison.OrdinalIgnoreCase) && IsInteractiveUser();
+#else
+    internal static bool IsGeneralUser() => IsInteractiveUser();
+#endif
 
     internal static bool IsInteractiveUser()
     {
@@ -137,9 +144,14 @@ internal sealed record GeneralShellSetup(string AppId, string UserSid, GeneralFi
         const int tokenElevation = 20;
         bool? elevated = GetTokenInformation(identity.AccessToken, tokenElevation, out int value, sizeof(int), out int size)
             && size == sizeof(int) ? value != 0 : null;
+#if LAUNCHER_DEPLOYMENT_TOOL
         return PermitsGeneral(identity.User?.Value, Environment.UserInteractive, process.SessionId, elevated,
             InstalledImage(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+#else
+        return !string.IsNullOrWhiteSpace(identity.User?.Value) &&
+            Environment.UserInteractive && process.SessionId > 0 && elevated == false;
+#endif
     }
 
     [DllImport("advapi32.dll", ExactSpelling = true)]
@@ -148,6 +160,7 @@ internal sealed record GeneralShellSetup(string AppId, string UserSid, GeneralFi
         out int value, int size, out int returned);
 #endif
 
+#if LAUNCHER_GENERAL_SHELL_TEST || LAUNCHER_DEPLOYMENT_TOOL
     internal static void CheckShortcut(GeneralFileIdentity executable,
         (string AppId, string Target, string Arguments, string WorkingDirectory) properties,
         Func<string, GeneralFileIdentity> readFile, Func<string, GeneralFileIdentity> readDirectory)
@@ -164,10 +177,12 @@ internal sealed record GeneralShellSetup(string AppId, string UserSid, GeneralFi
         }
         catch (Exception ex) when (IsReadFailure(ex)) { throw new ShellRefusedException(ShellRefusal.ShortcutMismatch); }
     }
+#endif
 
     internal static bool IsReadFailure(Exception ex) =>
         ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException or JsonException or Win32Exception;
 
+#if LAUNCHER_GENERAL_SHELL_TEST || LAUNCHER_DEPLOYMENT_TOOL
     private static bool IsLocalAbsolute(string? path) =>
         path is { Length: >= 3 } && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\' &&
         !path.AsSpan(2).Contains(':') && !path.Contains('%') &&
@@ -263,4 +278,5 @@ internal sealed record GeneralShellSetup(string AppId, string UserSid, GeneralFi
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int informationClass, out FileIdInfo info, uint size);
     [DllImport("kernel32.dll", ExactSpelling = true)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int informationClass, out FileAttributeTagInfo info, uint size);
+#endif
 }

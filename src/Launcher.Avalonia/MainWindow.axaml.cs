@@ -129,7 +129,23 @@ public sealed partial class MainWindow
 
     private void SaveSettings()
     {
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+        // Editing callers keep their accepted changes in memory on deferral.
+        var deferredReason = store.SaveOrDefer(settings);
+        bool wasPending = savePending;
+        savePending = deferredReason is not null;
+        if (savePending)
+        {
+            saveStatus.Text = "設定の保存: 保留（変更は画面に保持） " + deferredReason;
+            if (sync.State != AutoShellSync.SyncState.Off) sync.Stop();
+            refreshShellControls();
+            settingsDialog?.UpdateFeedback(saveStatus.Text, error.Text);
+            return;
+        }
+        if (wasPending) refreshShellControls();
+#else
         store.Save(settings);
+#endif
         saveStatus.Text = "設定の保存: 保存済み";
         settingsDialog?.UpdateFeedback(saveStatus.Text, error.Text);
     }
