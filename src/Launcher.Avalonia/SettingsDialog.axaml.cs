@@ -7,12 +7,13 @@ internal sealed partial class SettingsDialog : Window
     internal sealed record State(
         LauncherDisplayMode DisplayMode, string? CategoryText, bool CanEdit, bool HasSelectedGroup,
         bool CanDeleteShell, bool CanStartSync, bool CanStopSync,
-        string BuildMode, string GateStatus, string SyncStatus, string EffectiveMode);
+        string BuildMode, string GateStatus, string SyncStatus, string EffectiveMode, string? CategorySetName);
 
     private bool updating;
 
     internal event Action<LauncherDisplayMode>? DisplayModeRequested;
     internal event Func<Task>? EditCategoryRequested;
+    internal event Func<Task>? EditCategorySetsRequested;
     internal event Action? CopyCategoryRequested;
     internal event Func<Task>? DeleteShellRequested;
     internal event Action? StartSyncRequested;
@@ -29,6 +30,7 @@ internal sealed partial class SettingsDialog : Window
                 DisplayModeRequested?.Invoke((LauncherDisplayMode)displayMode.SelectedIndex);
         };
         editCategory.Click += async (_, _) => { if (EditCategoryRequested is { } request) await request(); };
+        editCategorySets.Click += async (_, _) => { if (EditCategorySetsRequested is { } request) await request(); };
         copyCategory.Click += (_, _) => CopyCategoryRequested?.Invoke();
         deleteShell.Click += async (_, _) => { if (DeleteShellRequested is { } request) await request(); };
         startSync.Click += (_, _) => StartSyncRequested?.Invoke();
@@ -50,6 +52,10 @@ internal sealed partial class SettingsDialog : Window
             _ => ""
         };
         displayMode.IsEnabled = state.CanEdit;
+        bool showSets = state.CategorySetName is not null && state.DisplayMode == LauncherDisplayMode.MultipleCategories;
+        selectedCategorySet.IsVisible = editCategorySets.IsVisible = showSets;
+        selectedCategorySet.Text = $"設定で選択中のセット（JumpList への反映は未対応）: {state.CategorySetName}";
+        editCategorySets.IsEnabled = state.CanEdit;
         categoryName.Text = state.CategoryText;
         bool singleCategory = state.DisplayMode == LauncherDisplayMode.CustomCategory;
         categoryName.IsVisible = editCategory.IsVisible = copyCategory.IsVisible = singleCategory;

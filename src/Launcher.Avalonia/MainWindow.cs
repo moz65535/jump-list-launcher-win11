@@ -117,7 +117,13 @@ public sealed partial class MainWindow : Window
                     HasSelectedGroup: group is not null, CanDeleteShell: canDeleteShell,
                     CanStartSync: canStartSync, CanStopSync: sync.State is AutoShellSync.SyncState.Starting or AutoShellSync.SyncState.On,
                     BuildMode: BuildModeStatus(), GateStatus: GateStatus(), SyncStatus: SyncStatus(),
-                    EffectiveMode: "実効表示方式（最後の Shell 更新）: " + EffectiveDisplayText()));
+                    EffectiveMode: "実効表示方式（最後の Shell 更新）: " + EffectiveDisplayText(),
+#if LAUNCHER_GENERAL
+                    CategorySetName: settings.SelectedCategorySet?.Name ?? "なし"
+#else
+                    CategorySetName: null
+#endif
+                    ));
             }
             if (!Program.ShellMode) ToolTip.SetTip(updateShell, "この起動構成では Shell 操作は無効です。");
             else ToolTip.SetTip(updateShell, null);
@@ -136,6 +142,9 @@ public sealed partial class MainWindow : Window
             var dialog = new SettingsDialog();
             dialog.DisplayModeRequested += ChangeDisplayMode;
             dialog.EditCategoryRequested += () => EditCategoryName(dialog);
+#if LAUNCHER_GENERAL
+            dialog.EditCategorySetsRequested += () => EditCategorySets(dialog);
+#endif
             dialog.CopyCategoryRequested += () =>
             {
                 if (groups.SelectedItem is Group group) SetCategoryName(group, group.Name);
@@ -214,8 +223,8 @@ public sealed partial class MainWindow : Window
         ipc = new AppIpc(Program.Pipe, action => Dispatcher.UIThread.Post(action), command =>
         {
             if (command.Verb == "run-item" && command.ItemId is Guid id) { ShowError(RunItemService.TryRun(id, store) ?? ""); }
-            else if (command.Verb == "next") Move(1);
-            else if (command.Verb == "previous") Move(-1);
+            else if (command.Verb == "next") _ = MoveAsync(1);
+            else if (command.Verb == "previous") _ = MoveAsync(-1);
             else if (command.Verb == "activate") { if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Show(); Activate(); }
         });
         Closing += async (_, e) =>
@@ -285,6 +294,19 @@ public sealed partial class MainWindow : Window
         }
         refreshShellControls();
     }
+
+#if LAUNCHER_GENERAL
+    private async Task EditCategorySets(Window owner)
+    {
+        if (settings.DisplayMode != LauncherDisplayMode.MultipleCategories || !CanEdit()) return;
+        var draft = new CategorySetDraft(settings);
+        var dialog = new CategorySetsDialog(draft, settings.Groups, () =>
+            CanEdit() && draft.TrySave(settings, Save));
+        SettingsDialog.FitToScreen(dialog, owner);
+        if (await dialog.ShowDialog<bool>(owner)) sync.SelectionChanged(groups.SelectedItem as Group);
+        refreshShellControls();
+    }
+#endif
 
     private async Task EditCategoryName(Window owner)
     {
@@ -387,7 +409,49 @@ public sealed partial class MainWindow : Window
         sync.SelectionChanged(group);
         return true;
     }
-    private void Move(int delta) { int count = groups.ItemCount; if (count == 0) return; groups.SelectedIndex = groups.SelectedIndex < 0 ? 0 : (groups.SelectedIndex + delta + count) % count; }
+    private readonly Queue<int> setMoves = new();
+    private bool drainingSetMoves;
+
+    private async Task MoveAsync(int delta)
+    {
+        if (settings.DisplayMode != LauncherDisplayMode.MultipleCategories)
+        {
+            MoveGroup(delta);
+            return;
+        }
+
+        setMoves.Enqueue(delta);
+        if (drainingSetMoves) return;
+        drainingSetMoves = true;
+        try
+        {
+            while (setMoves.TryDequeue(out int direction))
+            {
+                await sync.WaitForIdleAsync();
+                if (closing || deleting || !canSave || settings.DisplayMode != LauncherDisplayMode.MultipleCategories)
+                {
+                    setMoves.Clear();
+                    return;
+                }
+
+                var previous = settings.SelectedCategorySetId;
+                var next = settings.GetAdjacentCategorySetId(direction);
+                settings.SelectedCategorySetId = next;
+                if (previous != next && !Save())
+                {
+                    settings.SelectedCategorySetId = previous;
+                    setMoves.Clear();
+                    return;
+                }
+
+                RefreshShellTarget();
+                await sync.ManualUpdateAsync(groups.SelectedItem as Group, explicitSelection: true);
+            }
+        }
+        finally { drainingSetMoves = false; }
+    }
+
+    private void MoveGroup(int delta) { int count = groups.ItemCount; if (count == 0) return; groups.SelectedIndex = groups.SelectedIndex < 0 ? 0 : (groups.SelectedIndex + delta + count) % count; }
     private void SelectionChanged(bool persist = true)
     {
         var group = groups.SelectedItem as Group;
@@ -418,8 +482,11 @@ public sealed partial class MainWindow : Window
     private async Task DeleteGroup()
     {
         if (!CanEdit() || groups.SelectedItem is not Group group) return;
-        if (!await EditDialog.Confirm(this, $"グループ「{group.Name}」とそのアイテムを削除しますか？") || !CanEdit() || !settings.Groups.Contains(group)) return;
+        string references = settings.CategorySets.Count(set => set.GroupIds.Contains(group.Id)) is > 0 and int count
+            ? $"（参照している {count} 件のセットからも解除します）" : "";
+        if (!await EditDialog.Confirm(this, $"グループ「{group.Name}」とそのアイテムを削除しますか？{references}") || !CanEdit() || !settings.Groups.Contains(group)) return;
         var ordered = settings.Groups.OrderBy(g => g.Order).ToList(); int index = ordered.IndexOf(group); settings.Groups.Remove(group); ordered.Remove(group);
+        foreach (var set in settings.CategorySets) set.GroupIds.Remove(group.Id);
         var selected = ordered.Count == 0 ? null : ordered[Math.Min(index, ordered.Count - 1)]; RefreshGroups(selected); SelectionChanged();
     }
     private async Task AddItem()

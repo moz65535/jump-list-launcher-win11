@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="DefineConstants">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework></PropertyGroup>
+  <PropertyGroup>
+    <ShellInteropSourceRoot Condition="'$(ShellInteropSourceRoot)' == ''">$(MSBuildThisFileDirectory)../../../windows-shell-core-public-candidate</ShellInteropSourceRoot>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\src\Launcher.Avalonia\Settings.cs" Link="Settings.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellFolder.Policy.cs" Link="ShellFolder.Policy.cs" />
@@ -17,8 +20,7 @@
     <Compile Include="..\..\src\Launcher.Avalonia\ShellSession.cs" Link="ShellSession.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellProfile.cs" Link="ShellProfile.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellSafety.cs" Link="ShellSafety.cs" />
-    <PackageReference Include="ShellInterop.Core" Version="[0.2.0-preview.1]" />
-    <PackageReference Include="ShellInterop.JumpList" Version="[0.2.0-preview.1]" />
+    <ProjectReference Include="$(ShellInteropSourceRoot)/src/ShellInterop.JumpList/ShellInterop.JumpList.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">
     <Compile Include="..\..\src\Launcher.Avalonia\VmGate.cs" Link="VmGate.cs" />
@@ -38,6 +40,7 @@
     <None Include="..\..\assets\branding\final\icon-dev.ico" Link="icon-dev.ico" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\src\Launcher.Avalonia\GeneralShellState.cs" Link="GeneralShellState.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\AppIpc.cs" Link="AppIpc.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\ColdCommand.cs" Link="ColdCommand.cs" />
   </ItemGroup>
   <Target Name="RequireShellChecksMode" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(LauncherShellMode)' == 'Disabled'" Text="ShellChecks requires DevelopmentVm or General." />

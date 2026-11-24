@@ -24,6 +24,8 @@ internal sealed class ShellUpdates
         this.canUseSettings = canUseSettings ?? (() => true);
     }
 
+    internal Guid? RequestedCategorySetId { get; private set; }
+    internal Guid? AppliedCategorySetId { get; private set; }
     internal JumpListApplyResult? LastApplyResult { get; private set; }
     internal JumpListDisplayMode EffectiveDisplayMode => LastApplyResult?.EffectiveDisplayMode ?? JumpListDisplayMode.None;
     internal JumpListFallbackReason FallbackReason => LastApplyResult?.FallbackReason ?? JumpListFallbackReason.None;
@@ -104,6 +106,8 @@ internal sealed class ShellUpdates
             catch (InvalidDataException ex) { status("JumpList を更新できません: " + ex.Message); return false; }
             if (restoreId is Guid id)
             {
+                if (plan.Multiple && !SetGroups(settings).Any(candidate => candidate.Id == group!.Id))
+                    throw new InvalidDataException("再表示する項目のカテゴリを含むセットを選択してください。");
                 FindExcludedItem(group!.Id, id);
                 if (plan.Definition.RemovedDestinationTracking?.ExcludedDestinationKeys.Contains(Key(id)) != true)
                     throw new InvalidOperationException("保存済みの除外項目だけを再表示できます。");
@@ -140,7 +144,7 @@ internal sealed class ShellUpdates
                 result = await ApplyAsync(plan);
                 if (IsApplied(result))
                 {
-                    if (!ContainsItem(plan.Definition, itemId, result.EffectiveDisplayMode))
+                    if (!ContainsItem(lastPublishedDefinition ?? plan.Definition, itemId, result.EffectiveDisplayMode))
                     {
                         status("現在の表示方式に再表示対象がないため、除外を維持しました。");
                         return false;
@@ -185,7 +189,10 @@ internal sealed class ShellUpdates
         var group = requestedGroup;
 #if LAUNCHER_GENERAL
         var saved = store.LoadForShell();
-        if (requestedGroup?.Id != saved.SelectedGroupId)
+        if (saved.DisplayMode != settings.DisplayMode ||
+            (saved.DisplayMode == LauncherDisplayMode.MultipleCategories && saved.SelectedCategorySet?.Id != settings.SelectedCategorySet?.Id))
+            throw new InvalidDataException("Shell 更新の前に表示方式とセット選択を保存してください。");
+        if (saved.DisplayMode != LauncherDisplayMode.MultipleCategories && requestedGroup?.Id != saved.SelectedGroupId)
             throw new InvalidDataException("Shell 更新の前に対象グループの選択を保存してください。");
         group = requestedGroup is null ? null : saved.Groups.SingleOrDefault(g => g.Id == requestedGroup.Id)
             ?? throw new InvalidDataException("選択したグループが保存済み設定にありません。");
@@ -226,17 +233,28 @@ internal sealed class ShellUpdates
 #endif
     }
 
+    private JumpListDefinition? lastPublishedDefinition;
+
     private async Task<JumpListApplyResult> ApplyAsync(ApplyPlan plan)
     {
         LastApplyResult = null;
         CategoryDeferredForSeparators = false;
         var definition = plan.IconTargets.Count == 0 ? plan.Definition
             : await Task.Run(() => WithItemIcons(plan.Definition, plan.IconTargets));
-        var result = await sessionFactory().ExecuteAsync(definition, canUseSettings(), plan.Revision);
+        JumpListDefinition? published = null;
+        JumpListPlanner? planner = plan.Multiple ? context => published = ProjectSet(definition, context) : null;
+        lastPublishedDefinition = null;
+        RequestedCategorySetId = plan.SetId;
+        var result = await sessionFactory().ExecuteAsync(definition, canUseSettings(), plan.Revision, planner);
+        if (IsApplied(result))
+        {
+            AppliedCategorySetId = plan.SetId;
+            lastPublishedDefinition = published ?? definition;
+        }
         LastApplyResult = result;
         CategoryDeferredForSeparators = plan.CategoryDeferredForSeparators;
-        LastCategoryCount = plan.Definition.Categories.Count;
-        MultipleCategoriesEmpty = settings.DisplayMode == LauncherDisplayMode.MultipleCategories && LastCategoryCount == 0;
+        LastCategoryCount = (published ?? definition).Categories.Count;
+        MultipleCategoriesEmpty = plan.Multiple && LastCategoryCount == 0;
         return result;
     }
 
@@ -294,6 +312,8 @@ internal sealed class ShellUpdates
             if (result.Succeeded && result.ShellState == JumpListShellState.Applied)
             {
                 LastApplyResult = null;
+                AppliedCategorySetId = null;
+                RequestedCategorySetId = null;
                 CategoryDeferredForSeparators = false;
                 status("カスタム JumpList を削除しました。再登録には明示的な Shell 更新が必要です。"); return true;
             }
@@ -328,7 +348,8 @@ internal sealed class ShellUpdates
 
     private const int MaxGroupItems = JumpListValidator.MaxTasks - 3;
     private sealed record ApplyPlan(JumpListDefinition Definition, bool CategoryDeferredForSeparators,
-        Dictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon)> IconTargets, string? Revision = null);
+        Dictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon)> IconTargets, string? Revision = null,
+        bool Multiple = false, Guid? SetId = null);
 
     private static string Key(Guid id) => id.ToString("N");
     private static string RunArguments(Guid id) => "--run-item " + Key(id);
@@ -355,17 +376,91 @@ internal sealed class ShellUpdates
                 Items = group?.Items.OrderBy(i => i.Order).Select(i => new { i.Id, i.Kind, i.Name, i.Target, i.ShellParsingName, i.CustomIcon })
             }), null);
 
-        // Selection only affects the fallback. Keep the primary key stable while browsing groups.
-        var groups = settings.Groups.OrderBy(g => g.Order).Select(g => new
+        var groups = SetGroups(settings).Select(g => new
         {
             g.Id, g.Name,
-            Items = g.Items.Where(i => i.Kind != "Separator").OrderBy(i => i.Order).Select(i => new { i.Id, i.Name, i.Target, i.ShellParsingName, i.CustomIcon })
+            Items = g.Items.Where(i => i.Kind == "Task").OrderBy(i => i.Order).Select(i =>
+                new { i.Id, i.Name, i.Target, i.ShellParsingName, i.CustomIcon, i.JumpListVisibility })
         });
-        return (JsonSerializer.Serialize(new { mode, groups }), group?.Id);
+        var tracked = settings.Groups.SelectMany(g => g.Items).Where(i => i.Kind == "Task")
+            .OrderBy(i => i.Id).Select(i => new { i.Id, i.JumpListVisibility });
+        return (JsonSerializer.Serialize(new { mode, SetId = settings.SelectedCategorySet?.Id, groups, tracked }), null);
     }
 
     internal static JumpListDefinition CreateDefinition(Group? group, string executable, Settings? settings = null) =>
         BuildPlan(group, executable, settings, null).Definition;
+
+    private static IEnumerable<Group> SetGroups(Settings settings)
+    {
+        var byId = settings.Groups.ToDictionary(group => group.Id);
+        foreach (var id in settings.SelectedCategorySet?.GroupIds ?? [])
+            if (byId.TryGetValue(id, out var group)) yield return group;
+    }
+
+    internal static JumpListDefinition ProjectSet(JumpListDefinition candidates, JumpListPlanContext context)
+    {
+        var excluded = context.ExcludedDestinationKeys.ToHashSet(StringComparer.Ordinal);
+        foreach (var removal in context.RemovedDestinations)
+            if (removal.Kind == RemovedDestinationKind.Matched && removal.Key is { } key) excluded.Add(key);
+
+        int slots = (int)Math.Min(context.BeginListSlots, (uint)JumpListValidator.MaxDestinations);
+        int fallbackBudget = Math.Max(0, Math.Min(slots, JumpListValidator.MaxTasks) - candidates.Tasks.Count);
+        string executable = candidates.Tasks[0]!.ApplicationPath;
+        var available = candidates.Categories.Select(category => category! with
+        {
+            Destinations = category!.Destinations.Where(item => !excluded.Contains(item.Key)).ToArray()
+        }).Where(category => category.Destinations.Count > 0).ToArray();
+
+        // Reserve one destination per category in set order, then fill in that same order.
+        var selected = available.Take(slots).ToArray();
+        int extraDestinations = slots - selected.Length;
+        int fallbackCategories = Math.Min(selected.Length, fallbackBudget / 2);
+        int extraFallback = fallbackBudget - 2 * fallbackCategories;
+        var projected = new List<JumpCategoryDefinition>(selected.Length);
+        for (int categoryIndex = 0; categoryIndex < selected.Length; categoryIndex++)
+        {
+            var category = selected[categoryIndex];
+            int extra = Math.Min(category.Destinations.Count - 1, extraDestinations);
+            extraDestinations -= extra;
+            var children = category.Destinations.Take(1 + extra).ToArray();
+
+            // The retry uses category definitions only as carriers for the TasksFallback blocks.
+            int count = 0;
+            if (categoryIndex < fallbackCategories)
+            {
+                int extraChildren = Math.Min(children.Length - 1, extraFallback);
+                count = 1 + extraChildren;
+                extraFallback -= extraChildren;
+            }
+            if (context.Phase == JumpListPlanPhase.PrivacyFallbackRetry && count == 0) break;
+            var fallback = new List<JumpListEntry>();
+            if (count > 0)
+            {
+                fallback.Add(JumpListEntry.ForTask(new()
+                {
+                    Title = category.Name, ApplicationPath = executable, Arguments = "--no-op", IconResourcePath = executable
+                }));
+                for (int index = 0; index < count; index++)
+                {
+                    var item = children[index];
+                    string prefix = index == count - 1 ? "  └─ " : "  ├─ ";
+                    int length = Math.Min(item.Link.Title.Length, JumpListValidator.MaxTitleLength - prefix.Length);
+                    if (length < item.Link.Title.Length && char.IsHighSurrogate(item.Link.Title[length - 1])) length--;
+                    fallback.Add(JumpListEntry.ForKeyedTask(item.Key,
+                        item.Link with { Title = prefix + item.Link.Title[..length] }));
+                }
+            }
+            projected.Add(category with { Destinations = children, TasksFallback = fallback.ToArray() });
+        }
+
+        // Removed-destination matching uses the full candidates, independently of the projection.
+        var tracking = candidates.RemovedDestinationTracking is null ? null : new JumpRemovedDestinationTracking
+        {
+            ExcludedDestinationKeys = excluded.ToArray()
+        };
+        return JumpListDefinition.FromEntriesWithCategories(candidates.AppUserModelId, candidates.Entries, projected, tracking)
+            .WithAutoSeparateTasksFallback(false);
+    }
 
     private static ApplyPlan BuildPlan(Group? group, string executable, Settings? settings, Guid? restoring)
     {
@@ -374,7 +469,7 @@ internal sealed class ShellUpdates
         bool multiple = mode == LauncherDisplayMode.MultipleCategories;
         Group[] categoryGroups = mode switch
         {
-            LauncherDisplayMode.MultipleCategories => settings!.Groups.OrderBy(g => g.Order).ToArray(),
+            LauncherDisplayMode.MultipleCategories => SetGroups(settings!).ToArray(),
             LauncherDisplayMode.CustomCategory when group is not null => [group],
             _ => []
         };
@@ -426,15 +521,17 @@ internal sealed class ShellUpdates
         {
             foreach (var categoryGroup in categoryGroups)
             {
-                var destinations = Shown(categoryGroup)
-                    .Where(i => !multiple || i.Kind != "Separator")
-                    .Select(i => new JumpDestinationDefinition { Key = Key(i.Id), Link = ItemLink(i) }).ToArray();
+                var shown = Shown(categoryGroup).Where(i => !multiple || i.Kind != "Separator");
+                // The same cap applies to a category and to the entire display budget.
+                // Its tail is never selected and remains eligible for removal matching via MatchOnly.
+                if (multiple) shown = shown.Take(JumpListValidator.MaxDestinations);
+                var destinations = shown.Select(i => new JumpDestinationDefinition { Key = Key(i.Id), Link = ItemLink(i) }).ToArray();
                 if (multiple && destinations.Length == 0) continue;
                 categories.Add(new()
                 {
                     Name = multiple ? categoryGroup.Name : categoryGroup.CategoryDisplayName,
                     Destinations = destinations,
-                    TasksFallback = categoryGroup.Id == group?.Id
+                    TasksFallback = !multiple && categoryGroup.Id == group?.Id
                         ? destinations.Select(d => JumpListEntry.ForKeyedTask(d.Key, d.Link)).ToArray() : null
                 });
             }
@@ -443,7 +540,7 @@ internal sealed class ShellUpdates
         int userTasks = entries.Count(e => !e.IsSeparator) - 3;
         int destinationCount = categories.Sum(c => c.Destinations.Count);
         int fallbackCount = categories.Sum(c => c.TasksFallback?.Count(e => e?.IsSeparator == false) ?? 0);
-        if (userTasks + Math.Max(destinationCount, fallbackCount) > MaxGroupItems)
+        if (!multiple && userTasks + Math.Max(destinationCount, fallbackCount) > MaxGroupItems)
         {
             string reason = deferCategory ? "区切り線を保持するため Tasks を使用しますが、" : "";
             throw new InvalidDataException($"{reason}登録上限の {MaxGroupItems} 項目（固定 Tasks 3 件を除く）を超えています。");
@@ -463,7 +560,7 @@ internal sealed class ShellUpdates
         var definition = multiple
             ? JumpListDefinition.FromEntriesWithCategories(ShellProfile.AppId, entries, categories, tracking)
             : JumpListDefinition.FromEntries(ShellProfile.AppId, entries, categories.SingleOrDefault(), tracking);
-        return new(definition, deferCategory, iconTargets);
+        return new(definition, deferCategory, iconTargets, Multiple: multiple, SetId: multiple ? settings!.SelectedCategorySet?.Id : null);
     }
 
     internal static JumpListDefinition WithItemIcons(JumpListDefinition definition,

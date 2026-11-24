@@ -21,6 +21,8 @@
                     <ComboBox x:Name="displayMode" AutomationProperties.Name="JumpList の表示方式" />
                 </StackPanel>
                 <TextBlock x:Name="displayExplanation" TextWrapping="Wrap" />
+                <TextBlock x:Name="selectedCategorySet" TextWrapping="Wrap" IsVisible="False" />
+                <Button x:Name="editCategorySets" Content="セットを編集" IsVisible="False" />
                 <TextBlock x:Name="categoryName" TextWrapping="Wrap" />
                 <WrapPanel ItemSpacing="6" LineSpacing="6">
                     <Button x:Name="editCategory" Content="カテゴリ名を編集" />

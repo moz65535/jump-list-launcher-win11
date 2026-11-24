@@ -27,8 +27,25 @@ internal static class Program
 #else
     internal static bool ShellMode => false;
 #endif
+    private static void InitializeShellIdentity()
+    {
+#if LAUNCHER_DEVELOPMENT_VM || LAUNCHER_GENERAL
+        try
+        {
+            int hr = ProcessAppIdentity.Set(ShellProfile.AppId, id => id == ShellProfile.AppId);
+            IdentityOk = hr >= 0 && ProcessAppIdentity.TryGet() == ShellProfile.AppId;
+        }
+        catch (Exception) { IdentityOk = false; }
+#endif
+#if LAUNCHER_GENERAL_SHELL_TEST
+        try { LaunchImage = GeneralShellSetup.ReadIdentity(Environment.ProcessPath ?? "", directory: false); }
+        catch (Exception ex) when (GeneralShellSetup.IsReadFailure(ex)) { LaunchImage = null; }
+#endif
+    }
+
     [STAThread] public static void Main(string[] args)
     {
+        if (args is ["--no-op"]) return;
 #if LAUNCHER_DEVELOPMENT_VM
         ShellMode = ShellProfile.RequestsVmShell(args);
         if (ShellMode) args = [];
@@ -47,23 +64,21 @@ internal static class Program
         {
             if (args.Length == 0)
             {
-#if LAUNCHER_DEVELOPMENT_VM || LAUNCHER_GENERAL
-                try
-                {
-                    int hr = ProcessAppIdentity.Set(ShellProfile.AppId, id => id == ShellProfile.AppId);
-                    IdentityOk = hr >= 0 && ProcessAppIdentity.TryGet() == ShellProfile.AppId;
-                }
-                catch (Exception) { IdentityOk = false; }
-#endif
-#if LAUNCHER_GENERAL_SHELL_TEST
-                try { LaunchImage = GeneralShellSetup.ReadIdentity(Environment.ProcessPath ?? "", directory: false); }
-                catch (Exception ex) when (GeneralShellSetup.IsReadFailure(ex)) { LaunchImage = null; }
-#endif
+                InitializeShellIdentity();
                 AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
             }
             else if (IpcCommand.TryParse(command, out var parsed) && parsed.Verb == "run-item" && parsed.ItemId is Guid itemId)
             {
                 coldError = RunItemService.TryRun(itemId, new SettingsStore(SettingsStore.DefaultPath));
+            }
+            else if (IpcCommand.TryParse(command, out parsed) && parsed.Verb is "next" or "previous")
+            {
+                // No resident Launcher: this Owner applies the move and publishes it, without a window.
+                InitializeShellIdentity();
+                var outcome = ColdCommand.RunAsync(parsed.Verb, new SettingsStore(SettingsStore.DefaultPath), Pipe).GetAwaiter().GetResult();
+                Environment.ExitCode = outcome.ExitCode;
+                // An "activate" that arrived while this Owner was working still gets its window.
+                if (outcome.ActivateRequested) AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime([]);
             }
             else Environment.ExitCode = 1;
         }

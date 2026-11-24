@@ -100,10 +100,12 @@ internal sealed class AutoShellSync
 
     // Manual operations share the same busy marker; selections made during a manual
     // apply are picked up only when auto-sync remains enabled.
-    internal async Task<bool> ManualUpdateAsync(Group? group, Func<Task<bool>>? operation = null)
+    internal async Task<bool> ManualUpdateAsync(Group? group, Func<Task<bool>>? operation = null, bool explicitSelection = false)
     {
         if (Busy) return false;
         var (snapshot, key) = Snapshot(group);
+        if (explicitSelection && State is SyncState.On or SyncState.Starting)
+            (latest, latestKey) = (snapshot, key);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         active = completion.Task; changed();
         bool success = false;
@@ -121,6 +123,11 @@ internal sealed class AutoShellSync
             changed();
         }
         return success;
+    }
+
+    internal async Task WaitForIdleAsync()
+    {
+        while (active is { } pending) await pending;
     }
 
     internal async Task StopAndWaitAsync()

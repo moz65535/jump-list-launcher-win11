@@ -1,6 +1,11 @@
 # Launcher.Avalonia
 
-Avalonia と ShellChecks は NuGet.org の `ShellInterop.Core` と `ShellInterop.JumpList` を参照します。どちらも `0.2.0-preview.1` に固定しています。
+Avalonia と ShellChecks は開発用に、隣接する `windows-shell-core-public-candidate` の
+`src/ShellInterop.JumpList/ShellInterop.JumpList.csproj` を ProjectReference で参照します。
+Core はそのプロジェクトの依存関係から解決します。検証基準は
+`de1bac522f4321a435b2958a02c6e5f947132fe2` です。別の場所にソースを置く場合は
+両プロジェクトのビルドに同じ `-p:ShellInteropSourceRoot=<ソースルート>` を指定してください。
+dotnet 実行時は各プロジェクトのディレクトリで `dotnet --version` が 10.0 系を返すことを確認します。
 
 ローカルの Directory.Build.props / targets は、WPF 版のチャネル設定や出力先・ネイティブヘルパーのターゲットを継承しないためのものです。
 
@@ -9,7 +14,7 @@ Avalonia と ShellChecks は NuGet.org の `ShellInterop.Core` と `ShellInterop
 `dotnet build src/Launcher.Avalonia/Launcher.Avalonia.csproj -c Debug` は既定の `Disabled` ビルドです。実 Shell 操作は無効です。Debug／Release と次のモード指定は独立しています。
 
 - `-p:LauncherShellMode=DevelopmentVm` は承認済みの専用 VM 用です。既存の `VmGate.local.json` をビルド時に必要とします。実 Shell 操作には `--shell-vm` 起動と GATE1 の通過が必要です。
-- `-p:LauncherShellMode=General` は一般配布向けです。Shell 操作は非昇格の対話セッションで、現在のユーザー・セッション、General の AUMID `Moz.JumpListLauncher.Avalonia.General`、保存済み設定を確認して実行します。削除は有効な成功履歴と明示確認が必要です。自動同期は毎起動 OFF です。
+- `-p:LauncherShellMode=General` は一般配布向けです。Shell 操作は非昇格の対話セッションで、現在のユーザー・セッション、General の AUMID `Moz.JumpListLauncher.Avalonia.General`、保存済み設定を確認して実行します。削除は有効な成功履歴と明示確認が必要です。自動同期は毎起動 OFF です。Launcher 未起動時の JumpList `--next` / `--previous` は、そのプロセスが単発 Owner となり、ウィンドウを出さずにセット（複数カテゴリ）またはグループを移動・保存し、自動同期の設定に関係なく明示的に Shell 更新して終了します（失敗時は終了コード 1 と `run-item-errors.log`）。
 - `-p:LauncherShellMode=GeneralShellTest` は使い捨て Windows の限定試験専用です。実操作の候補にするにはビルド時に `-p:GeneralShellTestGuestSid=<専用標準ユーザーの SID>` と `-p:GeneralShellTestGuestSessionId=<実測した対話 SessionId>` を指定します。SessionId は先頭ゼロのない正の Int32 が必須です。SID 未指定時と、SID または SessionId が実行環境と一致しない場合は実操作を拒否します。ゲストの正式配置、専用リンク、設定、owner と、owner と同じディレクトリに事前作成した通常ファイル `operation.lock` が必要です。Shell 更新は明示操作だけです。削除・再表示・自動同期は無効です。
 
 General のインストール先は選択できます。アプリは EXE の配置場所で起動や Shell 操作の可否を判定しません。JumpList の項目には実行中の Launcher EXE を起動先として設定します。MSI は現在のユーザーの Programs フォルダーに、General の AUMID を持つ `JumpList Launcher Avalonia.lnk` を作成します。リンクは Launcher EXE を引数なしで起動し、作業ディレクトリは EXE の親です。リンクの有無や属性はアプリの Shell 操作の許可条件に含まれません。
@@ -22,7 +27,7 @@ General は旧 Setup の `owner.json` と `operation.lock` による所有確認
 
 Avalonia の中間・最終出力は `obj/<モード>/` と `bin/<モード>/` に分かれます。ShellChecks の既定は DevelopmentVm の Fake 回帰です。General の確認には ShellChecks のビルドにも `-p:LauncherShellMode=General` を指定します。
 
-General では Launcher 自身のデバッグシンボル生成と、NuGet 依存からの PDB ファイルのコピーを引き続き抑止します。既存の公開 DLL の CodeView 情報に残るビルド時のローカル PDB 絶対パスは、`ShellInterop.Core` と `ShellInterop.JumpList` の `0.2.0-preview.1` に限り許容します。この例外は、他の依存 DLL や将来のバージョンには適用しません（APP-15-NUGET-02）。
+General では Launcher 自身のデバッグシンボル生成と、NuGet 依存からの PDB ファイルのコピーを引き続き抑止します。公開 NuGet 参照に戻す場合、旧公開 DLL の CodeView 情報に残るビルド時のローカル PDB 絶対パスは、`ShellInterop.Core` と `ShellInterop.JumpList` の `0.2.0-preview.1` に限り許容します。この例外は、他の依存 DLL や将来のバージョンには適用しません（APP-15-NUGET-02）。
 
 ## VM Shell ゲート（APP-10C）
 

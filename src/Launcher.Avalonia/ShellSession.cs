@@ -224,7 +224,7 @@ internal sealed class ShellSession
     }
 
     private async Task<JumpListApplyResult> ExecuteGeneralOperationAsync(JumpListDefinition? definition,
-        bool delete, bool confirmed, bool settingsValid, string? revision, DeleteConfirmation? confirmation)
+        bool delete, bool confirmed, bool settingsValid, string? revision, DeleteConfirmation? confirmation, JumpListPlanner? planner)
     {
         CheckDeleteMode(delete);
         requireUser();
@@ -258,7 +258,7 @@ internal sealed class ShellSession
         history.RequireJournal(operation);
         VerifyTargets();
 
-        var (result, shutdown) = await PublishGeneralAsync(definition, delete, VerifyTargets, operation.Id);
+        var (result, shutdown) = await PublishGeneralAsync(definition, delete, VerifyTargets, operation.Id, planner);
 
         VerifyTargets();
         history.RequireJournal(operation);
@@ -330,7 +330,7 @@ internal sealed class ShellSession
     }
 
     private async Task<JumpListApplyResult> ExecuteGeneralOperationAsync(JumpListDefinition? definition,
-        bool delete, bool confirmed, bool settingsValid, string? revision, GeneralDeleteConfirmation? confirmation)
+        bool delete, bool confirmed, bool settingsValid, string? revision, GeneralDeleteConfirmation? confirmation, JumpListPlanner? planner)
     {
         if (delete && (!confirmed || confirmation is null))
             throw new ShellRefusedException(ShellRefusal.DeleteNotConfirmed);
@@ -353,7 +353,7 @@ internal sealed class ShellSession
             return state.Begin(id, delete);
         });
 
-        var (result, _) = await PublishGeneralAsync(definition, delete, RequireGeneralContext, id,
+        var (result, _) = await PublishGeneralAsync(definition, delete, RequireGeneralContext, id, planner,
             () => state.Complete(journal, id, delete, applied: false));
         if (IsConfirmedUnchanged(result, delete))
             state.Complete(journal, id, delete, applied: false);
@@ -366,7 +366,7 @@ internal sealed class ShellSession
         return result;
     }
 
-    // ShellInterop 0.2.0-preview.1 reports these phases before mutation or after AbortList succeeds.
+    // ShellInterop reports these phases before mutation or after AbortList succeeds.
     private static bool IsConfirmedUnchanged(JumpListApplyResult result, bool delete) =>
         result.ShellState == JumpListShellState.Unchanged && (result.Status, result.FailurePhase) switch
         {
@@ -374,6 +374,7 @@ internal sealed class ShellSession
             (JumpListApplyStatus.Cancelled or JumpListApplyStatus.PublisherDisposed, JumpListFailurePhase.None) => true,
             (JumpListApplyStatus.DeleteFailed, JumpListFailurePhase.CreateList) => delete,
             (JumpListApplyStatus.BeginFailed, JumpListFailurePhase.CreateList or JumpListFailurePhase.SetAppId or JumpListFailurePhase.BeginList) => !delete,
+            (JumpListApplyStatus.PlanFailed, JumpListFailurePhase.PlanGeneration) => !delete,
             (JumpListApplyStatus.TaskCreationFailed, JumpListFailurePhase.CreateTask) => !delete,
             (JumpListApplyStatus.CategoryAppendFailed, JumpListFailurePhase.AppendCategory) => !delete,
             (JumpListApplyStatus.AddTasksFailed, JumpListFailurePhase.AddUserTasks) => !delete,
@@ -386,7 +387,7 @@ internal sealed class ShellSession
 
 #if LAUNCHER_GENERAL
     private async Task<(JumpListApplyResult, JumpListShutdownResult)> PublishGeneralAsync(
-        JumpListDefinition? definition, bool delete, Action verifyTargets, Guid operationId,
+        JumpListDefinition? definition, bool delete, Action verifyTargets, Guid operationId, JumpListPlanner? planner,
         Action? completeUnsubmitted = null)
     {
 #if LAUNCHER_GENERAL_SHELL_TEST_DELETE
@@ -408,7 +409,7 @@ internal sealed class ShellSession
             {
                 verifyTargets();
                 submitted = true;
-                result = delete ? await publisher.DeleteListAsync(ShellProfile.AppId) : await publisher.ApplyAsync(definition!);
+                result = delete ? await publisher.DeleteListAsync(ShellProfile.AppId) : await ApplyDefinitionAsync(publisher, definition!, planner);
 #if LAUNCHER_GENERAL_SHELL_TEST_DELETE
                 TestShellLog.Record("PublisherResult", result);
 #endif
@@ -467,8 +468,8 @@ internal sealed class ShellSession
     }
 #endif
 
-    internal Task<JumpListApplyResult> ExecuteAsync(JumpListDefinition definition, bool settingsValid, string? revision = null) =>
-        ExecuteCoreAsync(definition, delete: false, confirmed: false, settingsValid, revision
+    internal Task<JumpListApplyResult> ExecuteAsync(JumpListDefinition definition, bool settingsValid, string? revision = null, JumpListPlanner? planner = null) =>
+        ExecuteCoreAsync(definition, delete: false, confirmed: false, settingsValid, revision, planner
 #if LAUNCHER_GENERAL
             , null
 #endif
@@ -477,14 +478,14 @@ internal sealed class ShellSession
 #if LAUNCHER_GENERAL
         , DeleteConfirmation? confirmation = null
 #endif
-    ) => ExecuteCoreAsync(null, delete: true, confirmed, settingsValid: false, revision: null
+    ) => ExecuteCoreAsync(null, delete: true, confirmed, settingsValid: false, revision: null, planner: null
 #if LAUNCHER_GENERAL
         , confirmation
 #endif
     );
 
     private async Task<JumpListApplyResult> ExecuteCoreAsync(JumpListDefinition? definition, bool delete,
-        bool confirmed, bool settingsValid, string? revision
+        bool confirmed, bool settingsValid, string? revision, JumpListPlanner? planner
 #if LAUNCHER_GENERAL
         , DeleteConfirmation? confirmation
 #endif
@@ -494,11 +495,11 @@ internal sealed class ShellSession
         try
         {
 #if LAUNCHER_GENERAL
-            return await ExecuteGeneralOperationAsync(definition, delete, confirmed, settingsValid, revision, confirmation);
+            return await ExecuteGeneralOperationAsync(definition, delete, confirmed, settingsValid, revision, confirmation, planner);
 #else
             RequireConditions(preview: false, definition, delete, confirmed, settingsValid);
 #if LAUNCHER_DEVELOPMENT_VM
-            return await ExecuteApprovedAsync(definition, delete);
+            return await ExecuteApprovedAsync(definition, delete, planner);
 #else
             throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
 #endif
@@ -508,7 +509,7 @@ internal sealed class ShellSession
     }
 
 #if LAUNCHER_DEVELOPMENT_VM
-    private async Task<JumpListApplyResult> ExecuteApprovedAsync(JumpListDefinition? definition, bool delete)
+    private async Task<JumpListApplyResult> ExecuteApprovedAsync(JumpListDefinition? definition, bool delete, JumpListPlanner? planner)
     {
         using (var file = new FileStream(Journal, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
         { JsonSerializer.Serialize(file, new { Operation = delete ? "delete" : "apply", AppId = ShellProfile.AppId, Executable = Environment.ProcessPath, StartedUtc = DateTimeOffset.UtcNow }); file.Flush(true); }
@@ -517,7 +518,7 @@ internal sealed class ShellSession
         try
         {
             publisher = factory();
-            result = delete ? await publisher.DeleteListAsync(ShellProfile.AppId) : await publisher.ApplyAsync(definition!);
+            result = delete ? await publisher.DeleteListAsync(ShellProfile.AppId) : await ApplyDefinitionAsync(publisher, definition!, planner);
             File.WriteAllText(Path.Combine(directoryPath, "last-result.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception ex) { failures.Add(ex); }
@@ -551,6 +552,11 @@ internal sealed class ShellSession
         return result;
     }
 #endif
+
+    private static Task<JumpListApplyResult> ApplyDefinitionAsync(IJumpListPublisher publisher,
+        JumpListDefinition candidates, JumpListPlanner? planner) => planner is null
+        ? publisher.ApplyAsync(candidates)
+        : publisher.ApplyPlannedAsync(candidates, planner);
 
     internal static bool IsPending(JumpListApplyResult result) =>
         result.Status == JumpListApplyStatus.RemovedDestinationsPending &&

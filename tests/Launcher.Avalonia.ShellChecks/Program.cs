@@ -217,6 +217,15 @@ sealed class FakePublisher : IJumpListPublisher
     public TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously), Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Func<JumpListDefinition, JumpListApplyResult>? ApplyResult { get; init; }
     public JumpListPublisherState State => Disposed ? JumpListPublisherState.Stopped : JumpListPublisherState.Running;
+    public Task<JumpListApplyResult> ApplyPlannedAsync(JumpListDefinition candidates, JumpListPlanner planner,
+        CancellationToken cancellationToken = default) =>
+        ApplyAsync(planner(new()
+        {
+            BeginListSlots = 20,
+            Phase = JumpListPlanPhase.Initial,
+            ExcludedDestinationKeys = candidates.RemovedDestinationTracking?.ExcludedDestinationKeys.ToArray() ?? []
+        })!, cancellationToken);
+
     public async Task<JumpListApplyResult> ApplyAsync(JumpListDefinition d, CancellationToken c = default) { LastDefinition = d; ApplyCount++; Started.TrySetResult(); if (WaitApply) await Release.Task; return ApplyResult?.Invoke(d) ?? (Unknown ? new() { Status = JumpListApplyStatus.UnknownState, ShellState = JumpListShellState.Unknown } : new() { Status = JumpListApplyStatus.Success, ShellState = JumpListShellState.Applied }); }
     public Task<JumpListApplyResult> DeleteListAsync(string? id, CancellationToken c = default) { DeleteCount++; DeletedId = id; return Task.FromResult(new JumpListApplyResult { Status = JumpListApplyStatus.Success, ShellState = JumpListShellState.Applied }); }
     public Task<JumpListShutdownResult> ShutdownAsync(TimeSpan? t = null, CancellationToken c = default) => Task.FromResult(new JumpListShutdownResult(!TimeoutShutdown, TimeoutShutdown, false, 0, TimeSpan.Zero));

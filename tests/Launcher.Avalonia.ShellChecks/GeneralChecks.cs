@@ -9,6 +9,18 @@ if (args is ["--admin-item-checks"])
     return;
 }
 
+if (args is ["--category-set-checks"])
+{
+    CategorySetChecks.Run();
+    return;
+}
+
+if (args is ["--cold-command-checks"])
+{
+    await ColdCommandChecks.Run();
+    return;
+}
+
 var root = Directory.CreateTempSubdirectory("jll-general-check-");
 try
 {
@@ -287,6 +299,8 @@ static async Task CheckCustomIcons(string root, string executable)
     try { stale.Save(staleSettings); throw new Exception("stale write replaced the custom icon"); }
     catch (IOException) { }
 
+    settings.CategorySets = [new() { Id = Guid.NewGuid(), Name = "Icon checks", GroupIds = [group.Id] }];
+    settings.SelectedCategorySetId = settings.CategorySets[0].Id;
     foreach (var mode in Enum.GetValues<LauncherDisplayMode>())
     {
         settings.DisplayMode = mode;
@@ -297,6 +311,8 @@ static async Task CheckCustomIcons(string root, string executable)
         var published = publisher.LastDefinition!;
         string args = "--run-item " + item.Id.ToString("N");
         var baseline = ShellUpdates.CreateDefinition(group, executable, settings);
+        if (mode == LauncherDisplayMode.MultipleCategories)
+            baseline = ShellUpdates.ProjectSet(baseline, new() { BeginListSlots = 20, Phase = JumpListPlanPhase.Initial });
         Require(published.Tasks.Where(t => t?.Arguments != args).SequenceEqual(baseline.Tasks.Where(t => t?.Arguments != args)),
             "navigation links changed: " + mode);
 
@@ -313,7 +329,8 @@ static async Task CheckCustomIcons(string root, string executable)
             var category = published.Categories.Single()!;
             var original = baseline.Categories.Single()!;
             CheckLink(category.Destinations.Single().Link, original.Destinations.Single().Link);
-            CheckLink(category.TasksFallback!.Single()!.Task!, original.TasksFallback!.Single()!.Task!);
+            CheckLink(category.TasksFallback!.Single(entry => entry!.Key is not null)!.Task!,
+                original.TasksFallback!.Single(entry => entry!.Key is not null)!.Task!);
         }
     }
 
@@ -360,6 +377,15 @@ sealed class FakePublisher : IJumpListPublisher
 
     internal void Complete(JumpListApplyResult? outcome = null) =>
         result.SetResult(outcome ?? new() { Status = JumpListApplyStatus.Success, ShellState = JumpListShellState.Applied });
+
+    public Task<JumpListApplyResult> ApplyPlannedAsync(JumpListDefinition candidates, JumpListPlanner planner,
+        CancellationToken cancellationToken = default) =>
+        ApplyAsync(planner(new()
+        {
+            BeginListSlots = 20,
+            Phase = JumpListPlanPhase.Initial,
+            ExcludedDestinationKeys = candidates.RemovedDestinationTracking?.ExcludedDestinationKeys.ToArray() ?? []
+        })!, cancellationToken);
 
     public Task<JumpListApplyResult> ApplyAsync(JumpListDefinition definition, CancellationToken cancellationToken = default)
     {

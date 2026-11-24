@@ -50,12 +50,102 @@ public sealed class Group
     public override string ToString() => Name;
 }
 
+public sealed class CategorySet
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public List<Guid> GroupIds { get; set; } = [];
+    public override string ToString() => Name;
+}
+
+internal sealed class CategorySetDraft
+{
+    internal List<CategorySet> Sets { get; }
+    internal Guid? SelectedId { get; set; }
+
+    internal CategorySetDraft(Settings settings)
+    {
+        Sets = settings.CategorySets.Select(set => new CategorySet
+        {
+            Id = set.Id, Name = set.Name, GroupIds = [.. set.GroupIds]
+        }).ToList();
+        SelectedId = Sets.Any(set => set.Id == settings.SelectedCategorySetId)
+            ? settings.SelectedCategorySetId : Sets.FirstOrDefault()?.Id;
+    }
+
+    internal void Remove(CategorySet set)
+    {
+        Sets.Remove(set);
+        if (SelectedId == set.Id) SelectedId = Sets.FirstOrDefault()?.Id;
+    }
+
+    // The persisted selection is a preference. Shell publication may later track
+    // its last successful set independently, alongside the existing apply result.
+    internal bool TrySave(Settings settings, Func<bool> save)
+    {
+        var previousSets = settings.CategorySets;
+        var previousSelection = settings.SelectedCategorySetId;
+        bool saved = false;
+        settings.CategorySets = Sets;
+        settings.SelectedCategorySetId = SelectedId;
+        try
+        {
+            saved = save();
+            return saved;
+        }
+        finally
+        {
+            if (!saved)
+            {
+                settings.CategorySets = previousSets;
+                settings.SelectedCategorySetId = previousSelection;
+            }
+        }
+    }
+}
+
 public sealed class Settings
 {
     private LauncherDisplayMode displayMode;
     private bool trackRemovals;
     public List<Group> Groups { get; set; } = [];
     public Guid? SelectedGroupId { get; set; }
+    public List<CategorySet> CategorySets { get; set; } = [];
+    public Guid? SelectedCategorySetId { get; set; }
+
+    [JsonIgnore]
+    internal CategorySet? SelectedCategorySet =>
+        CategorySets.FirstOrDefault(set => set.Id == SelectedCategorySetId) ?? CategorySets.FirstOrDefault();
+
+    internal Guid? GetAdjacentCategorySetId(int direction)
+    {
+        var sets = CategorySets;
+        if (sets.Count == 0) return null;
+        int index = sets.FindIndex(set => set.Id == SelectedCategorySetId);
+        if (index == -1) return sets[0].Id;
+        int next = direction < 0
+            ? (index == 0 ? sets.Count - 1 : index - 1)
+            : (index == sets.Count - 1 ? 0 : index + 1);
+        return sets[next].Id;
+    }
+
+    internal void NormalizeCategorySets()
+    {
+        if (CategorySets is null ||
+            CategorySets.Any(set => set is null || set.Id == Guid.Empty ||
+                string.IsNullOrWhiteSpace(set.Name) || set.GroupIds is null) ||
+            CategorySets.Select(set => set.Id).Distinct().Count() != CategorySets.Count)
+            throw new InvalidDataException("セット設定の構造が不正です。");
+
+        var knownGroupIds = Groups.Select(group => group.Id).ToHashSet();
+        foreach (var set in CategorySets)
+        {
+            var seen = new HashSet<Guid>();
+            set.GroupIds.RemoveAll(id => !knownGroupIds.Contains(id) || !seen.Add(id));
+        }
+        SelectedCategorySetId = SelectedCategorySet?.Id;
+    }
+
     public LauncherDisplayMode DisplayMode
     {
         get => displayMode;
@@ -210,6 +300,7 @@ internal sealed class SettingsStore(string path)
             g.Items.Select(i => i.Id).Distinct().Count() != g.Items.Count) ||
             result.Groups.Select(g => g.Id).Distinct().Count() != result.Groups.Count)
             throw new InvalidDataException("設定の構造が不正です。");
+        result.NormalizeCategorySets();
         foreach (var group in result.Groups)
         {
             if (string.IsNullOrWhiteSpace(group.CategoryDisplayName)) group.CategoryDisplayName = group.Name;

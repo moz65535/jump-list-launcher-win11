@@ -144,7 +144,8 @@ internal static class CategoryChecks
         var group = new Group("新しいグループ") { Items = [new() { Name = "Item", Target = "item.exe" }] };
         Require(group.Name == "新しいグループ" && group.CategoryDisplayName == group.Name, "new group name defaults");
         group.CategoryDisplayName = "Independent category";
-        var settings = new Settings { DisplayMode = LauncherDisplayMode.MultipleCategories, Groups = [group] };
+        var settings = new Settings { DisplayMode = LauncherDisplayMode.MultipleCategories, Groups = [group],
+            CategorySets = [new() { Id = Guid.NewGuid(), Name = "Set", GroupIds = [group.Id] }] };
         var store = new SettingsStore(Path.Combine(root, "group-names.json"));
 
         store.Save(settings);
@@ -161,6 +162,7 @@ internal static class CategoryChecks
 
         var replacement = new Group("Replacement") { Items = [new() { Name = "Item", Target = "item.exe" }] };
         settings.Groups.Add(replacement);
+        settings.CategorySets[0].GroupIds = [replacement.Id];
         store.Save(settings);
         saved = store.LoadExisting();
         Require(saved.Groups.Single().Id == replacement.Id &&
@@ -182,6 +184,10 @@ internal static class CategoryChecks
         var hidden = new Item { Name = "Hidden", Target = "hidden.exe", JumpListVisibility = JumpListItemVisibility.Excluded };
         fixture.Settings.Groups.Add(new Group("Fully excluded") { Order = 2, Items = [hidden] });
         fixture.Settings.DisplayMode = LauncherDisplayMode.MultipleCategories;
+        var selectedSet = new CategorySet { Id = Guid.NewGuid(), Name = "First", GroupIds = fixture.Settings.Groups
+            .OrderBy(group => group.Id == fixture.Group.Id).Select(group => group.Id).ToList() };
+        fixture.Settings.CategorySets = [selectedSet];
+        fixture.Settings.SelectedCategorySetId = selectedSet.Id;
         fixture.Store.Save(fixture.Settings);
         var saved = fixture.Store.LoadExisting();
         Require(saved.DisplayMode == LauncherDisplayMode.MultipleCategories &&
@@ -195,8 +201,34 @@ internal static class CategoryChecks
         Require(definition.Entries.All(e => e?.IsSeparator == false) &&
             definition.Tasks.Select(t => t?.Arguments).SequenceEqual(new[] { "--previous", "--next", "--activate" }) &&
             definition.Categories[0]!.TasksFallback is null &&
-            definition.Categories[1]!.TasksFallback!.Select(e => e?.Key).SequenceEqual(new[] { Key(earlier), Key(fixture.Active) }) &&
+            definition.Categories[1]!.TasksFallback is null &&
             JumpListValidator.Validate(definition).Count == 0, "navigation and selected group keyed fallback");
+        var first = ShellUpdates.ProjectSet(definition, new() { BeginListSlots = 8, Phase = JumpListPlanPhase.Initial });
+        Require(!first.AutoSeparateTasksFallback && JumpListValidator.Validate(first).Count == 0 &&
+            first.Categories.SelectMany(category => category!.TasksFallback!).Count(entry => entry!.Task?.Arguments == "--no-op") == 2 &&
+            first.Categories[1]!.TasksFallback!.Select(entry => entry!.Task!.Title).SequenceEqual(
+                new[] { "Renamed", "  ├─ " + earlier.Name, "  └─ " + fixture.Active.Name }), "initial fallback shape");
+        var twoHeadingRetry = ShellUpdates.ProjectSet(definition, new()
+        {
+            BeginListSlots = 7, Phase = JumpListPlanPhase.PrivacyFallbackRetry
+        });
+        Require(!twoHeadingRetry.AutoSeparateTasksFallback && JumpListValidator.Validate(twoHeadingRetry).Count == 0 &&
+            twoHeadingRetry.Categories.All(category => category!.TasksFallback!.Count == 2 &&
+                category.TasksFallback[0]!.Task!.Arguments == "--no-op"), "retry with two identical headings");
+        var retry = ShellUpdates.ProjectSet(definition, new()
+        {
+            BeginListSlots = 5, Phase = JumpListPlanPhase.PrivacyFallbackRetry,
+            ExcludedDestinationKeys = [Key(fixture.Hidden)]
+        });
+        Require(!retry.AutoSeparateTasksFallback && JumpListValidator.Validate(retry).Count == 0 &&
+            retry.Categories.Single()!.TasksFallback!.Select(entry => entry!.Key).SequenceEqual(new[] { null, Key(earlier) }),
+            "retry did not use its own budget and exclusions");
+        foreach (uint slots in new uint[] { 0, 1, 2, 3, 4 })
+        {
+            var tiny = ShellUpdates.ProjectSet(definition, new() { BeginListSlots = slots, Phase = JumpListPlanPhase.Initial });
+            Require(tiny.Tasks.Count == 3 && tiny.Categories.Sum(category => category!.Destinations.Count) <= slots &&
+                tiny.Categories.All(category => category!.TasksFallback!.Count == 0), "tiny slot budget");
+        }
         var tracking = definition.RemovedDestinationTracking!;
         var excludedKeys = new[] { Key(fixture.Excluded), Key(hidden) };
         Require(tracking.MatchOnly.Select(m => m.Key).ToHashSet().SetEquals(excludedKeys) &&
@@ -208,8 +240,7 @@ internal static class CategoryChecks
             if (attempt == 1) return Pending(fixture.Hidden);
             Require(fixture.Saved(fixture.Hidden) == JumpListItemVisibility.Excluded &&
                 plan.Categories.Count == 1 && plan.Categories[0]!.Name == "Renamed" &&
-                plan.RemovedDestinationTracking!.MatchOnly.Any(m => m.Key == Key(fixture.Hidden)) &&
-                plan.RemovedDestinationTracking.ExcludedDestinationKeys.Contains(Key(fixture.Hidden)),
+                plan.RemovedDestinationTracking!.ExcludedDestinationKeys.Contains(Key(fixture.Hidden)),
                 "retry did not durably exclude the non-selected group's removal");
             return Applied(JumpListDisplayMode.CategoryAndTasks);
         });
@@ -278,34 +309,47 @@ internal static class CategoryChecks
 
         var duplicate = new Group("new heading") { Items = [new() { Name = "Item", Target = "item.exe" }] };
         fixture.Settings.Groups.Add(duplicate);
+        selectedSet.GroupIds.Add(duplicate.Id);
         fixture.Store.Save(fixture.Settings);
         shell = fixture.Open((_, _) => throw new Exception("duplicate group heading reached publisher"));
         Require(!await shell.UpdateAsync(fixture.Group) && fixture.Attempts == 0 &&
             fixture.Status.Contains("グループ名が重複"), "duplicate group heading was not explained");
         fixture.Settings.Groups.Remove(duplicate);
+        selectedSet.GroupIds.Remove(duplicate.Id);
         fixture.Store.Save(fixture.Settings);
 
-        shell = fixture.Open((plan, attempt) =>
+        var switching = new Fixture(root, "multiple-switch");
+        switching.Settings.DisplayMode = LauncherDisplayMode.MultipleCategories;
+        var firstSet = new CategorySet { Id = Guid.NewGuid(), Name = "First", GroupIds = [switching.Group.Id] };
+        var emptySelection = new CategorySet { Id = Guid.NewGuid(), Name = "Empty" };
+        switching.Settings.CategorySets = [firstSet, emptySelection];
+        switching.Settings.SelectedCategorySetId = firstSet.Id;
+        switching.Store.Save(switching.Settings);
+        shell = switching.Open((plan, attempt) =>
         {
-            Require((plan.Categories.Single()!.TasksFallback?.Count ?? 0) == (attempt == 1 ? 3 : 0),
-                "privacy fallback ignored current selection");
-            return attempt == 1
-                ? Applied(JumpListDisplayMode.TasksFallback, JumpListFallbackReason.PrivacyAccessDenied)
-                : Applied(JumpListDisplayMode.CategoryAndTasks);
+            Require(attempt == 1 ? plan.Categories.Single()!.Name == switching.Group.Name : plan.Categories.Count == 0,
+                "publication ignored the selected set");
+            return attempt == 1 ? Applied(JumpListDisplayMode.TasksFallback, JumpListFallbackReason.PrivacyAccessDenied)
+                : CommitFailed();
         });
-        sync = new AutoShellSync(shell.UpdateAsync, () => { }, shell.SyncKey,
-            () => shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied);
-        sync.Start(true, fixture.Group);
-        Require(shell.EffectiveDisplayMode == JumpListDisplayMode.TasksFallback &&
-            shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied && !shell.CategoryDeferredForSeparators,
-            "multiple did not preserve privacy fallback with separators");
-        sync.SelectionChanged(other);
-        Require(fixture.Attempts == 2 && shell.EffectiveDisplayMode == JumpListDisplayMode.CategoryAndTasks &&
-            shell.FallbackReason == JumpListFallbackReason.None, "privacy fallback did not retry categories on selection");
-        await sync.StopAndWaitAsync();
+        sync = new AutoShellSync(shell.UpdateAsync, () => { }, shell.SyncKey);
+        Require(await sync.ManualUpdateAsync(switching.Group, explicitSelection: true) &&
+            sync.State == AutoShellSync.SyncState.Off && shell.AppliedCategorySetId == firstSet.Id,
+            "explicit selection did not publish while auto-sync was off");
+        switching.Settings.SelectedCategorySetId = switching.Settings.GetAdjacentCategorySetId(1);
+        switching.Store.Save(switching.Settings);
+        Require(!await sync.ManualUpdateAsync(switching.Group, explicitSelection: true) &&
+            shell.RequestedCategorySetId == emptySelection.Id && shell.AppliedCategorySetId == firstSet.Id &&
+            switching.Settings.SelectedCategorySetId == emptySelection.Id, "failed publication changed the applied or selected set");
 
         var onlySeparators = new Fixture(root, "multiple-empty");
         onlySeparators.Settings.DisplayMode = LauncherDisplayMode.MultipleCategories;
+        var noSet = ShellUpdates.CreateDefinition(onlySeparators.Group, Environment.ProcessPath!, onlySeparators.Settings);
+        Require(noSet.Categories.Count == 0 && noSet.Tasks.Count == 3, "no set must publish only the fixed Tasks");
+        var emptySet = new CategorySet { Id = Guid.NewGuid(), Name = "Empty",
+            GroupIds = onlySeparators.Settings.Groups.Select(group => group.Id).ToList() };
+        onlySeparators.Settings.CategorySets = [emptySet];
+        onlySeparators.Settings.SelectedCategorySetId = emptySet.Id;
         foreach (var group in onlySeparators.Settings.Groups)
             group.Items = [new Item { Kind = "Separator" }];
         onlySeparators.Store.Save(onlySeparators.Settings);
@@ -328,9 +372,12 @@ internal static class CategoryChecks
             JumpListValidator.Validate(definition).Count == 0, "separators counted against the multiple cap");
         other.Items.Add(new Item { Name = "Overflow", Target = "item.exe" });
         fixture.Store.Save(fixture.Settings);
-        shell = fixture.Open((_, _) => throw new Exception("cap failure reached publisher"));
-        Require(!await shell.UpdateAsync(fixture.Group) && fixture.Attempts == 0 &&
-            !File.Exists(fixture.Journal) && fixture.Status.Contains("97"), "cap failure was not reported before Shell");
+        definition = ShellUpdates.CreateDefinition(fixture.Group, Environment.ProcessPath!, fixture.Settings);
+        var limited = ShellUpdates.ProjectSet(definition, new() { BeginListSlots = 2, Phase = JumpListPlanPhase.Initial });
+        Require(definition.Categories.Sum(category => category!.Destinations.Count) == 98 &&
+            limited.Categories.Sum(category => category!.Destinations.Count) == 2,
+            "the display budget discarded candidates");
+        shell = fixture.Open((_, _) => throw new Exception("duplicate ID reached publisher"));
 
         other.Items[^1].Id = fixture.Active.Id;
         fixture.Store.Save(fixture.Settings);

@@ -326,6 +326,15 @@ internal static class GeneralShellTestChecks
         internal bool Disposed { get; private set; }
         public JumpListPublisherState State => shutdown.Task.IsCompletedSuccessfully && shutdown.Task.Result.Completed
             ? JumpListPublisherState.Stopped : JumpListPublisherState.Running;
+        public Task<JumpListApplyResult> ApplyPlannedAsync(JumpListDefinition candidates, JumpListPlanner planner,
+            CancellationToken cancellationToken = default) =>
+            ApplyAsync(planner(new()
+            {
+                BeginListSlots = 20,
+                Phase = JumpListPlanPhase.Initial,
+                ExcludedDestinationKeys = candidates.RemovedDestinationTracking?.ExcludedDestinationKeys.ToArray() ?? []
+            })!, cancellationToken);
+
         public Task<JumpListApplyResult> ApplyAsync(JumpListDefinition definition, CancellationToken cancellationToken = default)
         {
             ApplyStarted = true;
