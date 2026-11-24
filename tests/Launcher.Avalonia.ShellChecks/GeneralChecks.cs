@@ -68,6 +68,10 @@ try
     var item = store.LoadExisting().Groups[0].Items[0];
     Require(ShellProfile.ParseCommand(["--run-item", item.Id.ToString("N")]) == "run-item " + item.Id.ToString("N"),
         "cold command parse");
+    // Program.Main starts the normal GUI for command "activate"; a cold "--activate" must map to it like no arguments.
+    Require(ShellProfile.ParseCommand([]) == "activate" && ShellProfile.ParseCommand(["--activate"]) == "activate" &&
+        ShellProfile.ParseCommand(["--next"]) == "next" && ShellProfile.ParseCommand(["--previous"]) == "previous" &&
+        ShellProfile.ParseCommand(["--bogus"]) is null, "cold activate command parse");
     Item? launched = null;
     Require(RunItemService.TryRun(item.Id, store, value => launched = value) is null &&
         launched?.Id == item.Id, "cold run-item uses saved item");

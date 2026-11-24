@@ -62,10 +62,11 @@ internal static class Program
         string? coldError = null;
         try
         {
-            if (args.Length == 0)
+            if (command == "activate")
             {
+                // No resident Launcher: "--activate" starts the normal GUI exactly like a plain launch.
                 InitializeShellIdentity();
-                AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+                AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime([]);
             }
             else if (IpcCommand.TryParse(command, out var parsed) && parsed.Verb == "run-item" && parsed.ItemId is Guid itemId)
             {
