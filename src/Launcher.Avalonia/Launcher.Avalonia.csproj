@@ -8,13 +8,11 @@
     <DebugSymbols>false</DebugSymbols>
     <CopyDebugSymbolFilesFromPackages>false</CopyDebugSymbolFilesFromPackages>
   </PropertyGroup>
-  <PropertyGroup>
-    <ShellInteropSourceRoot Condition="'$(ShellInteropSourceRoot)' == ''">$(MSBuildThisFileDirectory)../../../windows-shell-core-public-candidate</ShellInteropSourceRoot>
-  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
-    <ProjectReference Include="$(ShellInteropSourceRoot)/src/ShellInterop.JumpList/ShellInterop.JumpList.csproj" />
+    <PackageReference Include="ShellInterop.Core" Version="0.2.0-preview.2" />
+    <PackageReference Include="ShellInterop.JumpList" Version="0.2.0-preview.2" />
     <None Remove="VmGate.local.json" />
     <Compile Include="..\Launcher\ShellLinkReader.cs" Link="ShellLinkReader.cs" />
     <Using Include="System.Diagnostics.ProcessWindowStyle" Alias="LaunchWindowState" />

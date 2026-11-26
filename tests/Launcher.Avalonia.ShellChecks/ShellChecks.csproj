@@ -1,9 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="DefineConstants">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework></PropertyGroup>
-  <PropertyGroup>
-    <ShellInteropSourceRoot Condition="'$(ShellInteropSourceRoot)' == ''">$(MSBuildThisFileDirectory)../../../windows-shell-core-public-candidate</ShellInteropSourceRoot>
-  </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="ShellInterop.Core" Version="0.2.0-preview.2" />
+    <PackageReference Include="ShellInterop.JumpList" Version="0.2.0-preview.2" />
     <Compile Include="..\..\src\Launcher.Avalonia\Settings.cs" Link="Settings.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellFolder.Policy.cs" Link="ShellFolder.Policy.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\RunItemService.cs" Link="RunItemService.cs" />
@@ -20,7 +19,6 @@
     <Compile Include="..\..\src\Launcher.Avalonia\ShellSession.cs" Link="ShellSession.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellProfile.cs" Link="ShellProfile.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellSafety.cs" Link="ShellSafety.cs" />
-    <ProjectReference Include="$(ShellInteropSourceRoot)/src/ShellInterop.JumpList/ShellInterop.JumpList.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">
     <Compile Include="..\..\src\Launcher.Avalonia\VmGate.cs" Link="VmGate.cs" />

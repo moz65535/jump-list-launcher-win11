@@ -1,11 +1,11 @@
 # Launcher.Avalonia
 
-Avalonia と ShellChecks は開発用に、隣接する `windows-shell-core-public-candidate` の
-`src/ShellInterop.JumpList/ShellInterop.JumpList.csproj` を ProjectReference で参照します。
-Core はそのプロジェクトの依存関係から解決します。検証基準は
-`de1bac522f4321a435b2958a02c6e5f947132fe2` です。別の場所にソースを置く場合は
-両プロジェクトのビルドに同じ `-p:ShellInteropSourceRoot=<ソースルート>` を指定してください。
-dotnet 実行時は各プロジェクトのディレクトリで `dotnet --version` が 10.0 系を返すことを確認します。
+Avalonia と ShellChecks は、nuget.org で公開された `ShellInterop.Core` と `ShellInterop.JumpList` の
+`0.2.0-preview.2` を PackageReference で参照します。ShellInterop の隣接ソースは不要で、
+通常の `dotnet restore` / `dotnet build` で取得・ビルドできます。
+廃止済み: `ShellInteropSourceRoot` の指定と、隣接する `windows-shell-core-public-candidate` の探索・ProjectReference。
+.NET 10 SDK を使い、各プロジェクトのディレクトリで `dotnet --version` が 10.0 系を返すことを確認します。
+PowerShell スクリプトは PowerShell 7（`pwsh`）で実行します。
 
 ローカルの Directory.Build.props / targets は、WPF 版のチャネル設定や出力先・ネイティブヘルパーのターゲットを継承しないためのものです。
 
@@ -27,7 +27,7 @@ General は旧 Setup の `owner.json` と `operation.lock` による所有確認
 
 Avalonia の中間・最終出力は `obj/<モード>/` と `bin/<モード>/` に分かれます。ShellChecks の既定は DevelopmentVm の Fake 回帰です。General の確認には ShellChecks のビルドにも `-p:LauncherShellMode=General` を指定します。
 
-General では Launcher 自身のデバッグシンボル生成と、NuGet 依存からの PDB ファイルのコピーを引き続き抑止します。公開 NuGet 参照に戻す場合、旧公開 DLL の CodeView 情報に残るビルド時のローカル PDB 絶対パスは、`ShellInterop.Core` と `ShellInterop.JumpList` の `0.2.0-preview.1` に限り許容します。この例外は、他の依存 DLL や将来のバージョンには適用しません（APP-15-NUGET-02）。
+General では Launcher 自身のデバッグシンボル生成と、NuGet 依存からの PDB ファイルのコピーを引き続き抑止します。配布 DLL の CodeView（RSDS）の PDB パスにローカルの絶対パスが含まれないことを配布物の検査で確認します。旧 `0.2.0-preview.1` 向けの `ShellInterop.Core` / `ShellInterop.JumpList` の許容例外は廃止しました（`0.2.0-preview.2` の CodeView は `/_/src/...` の決定論的パスです）。例外は他の依存 DLL にも設けません。
 
 ## VM Shell ゲート（APP-10C）
 
@@ -79,7 +79,7 @@ JSON は操作ミスを抑えるための人の申告であり、ホストの Ge
 
 ### General の検証用 ZIP
 
-PowerShell 7 を使用します。Launcher の現在のソースを、元の作業ツリーと別の領域にコピーします（.git、bin、obj、artifacts、VmGate.local.json は除外）。
+PowerShell 7（`pwsh`）と .NET 10 SDK を使用します。ShellInterop のソースは不要で、パッケージは nuget.org から復元されます。Launcher の現在のソースを、元の作業ツリーと別の領域にコピーします（.git、bin、obj、artifacts、VmGate.local.json は除外）。
 
 Build-GeneralZip.ps1 に、ソースコピーの外にある新規 `-OutputDirectory` と、次の原文を指定ファイル名で置いた `-NoticesDirectory` を渡します。スクリプトは通知の SHA-256 を確認し、x64 / Framework-dependent / Release で publish した成果物と、復元済みパッケージのライセンスおよび JumpList の XML ドキュメントを ZIP に収録します。
 
