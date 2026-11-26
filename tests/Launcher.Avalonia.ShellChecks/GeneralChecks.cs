@@ -63,6 +63,7 @@ try
             "concurrent save corrupted data");
     }
 
+    CheckKnownFolderNames(root.FullName);
     await CheckCustomIcons(root.FullName, executable);
 
     var item = store.LoadExisting().Groups[0].Items[0];
@@ -262,6 +263,54 @@ static async Task CheckRecovery(string settingsPath, string journal, string hist
     await Refused(() => session.ExecuteAsync(definition, true), ShellRefusal.StateUnknown);
     Require(File.Exists(journal) && store.Load().Groups.Count > 0 && store.SaveOrDefer(edited) is not null,
         "unconfirmed shutdown did not protect the journal and settings");
+}
+
+static void CheckKnownFolderNames(string root)
+{
+    string desktop = Directory.CreateDirectory(Path.Combine(root, "redirected", "WorkSurface")).FullName;
+    string downloads = Directory.CreateDirectory(Path.Combine(root, "redirected", "Incoming")).FullName;
+    string subfolder = Directory.CreateDirectory(Path.Combine(downloads, "Child")).FullName;
+    string other = Directory.CreateDirectory(Path.Combine(root, "Incoming")).FullName;
+    string file = Path.Combine(root, "sample.txt");
+    File.WriteAllText(file, "");
+
+    string? KnownPath(Guid id) => id.ToString().ToUpperInvariant() switch
+    {
+        "B4BFCC3A-DB2C-424C-B029-7FE99A87C641" => desktop,
+        "374DE290-123F-4565-9164-39C4925E467B" => downloads,
+        _ => throw new Exception("Unexpected known folder ID")
+    };
+
+    Item Register(string path, Func<string, string?> readName) =>
+        ItemRegistration.FromDroppedPath(path, null,
+            value => ItemRegistration.ReadKnownFolderDisplayName(value, KnownPath, readName));
+
+    string desktopDrop = desktop.Replace('\\', '/') + "/";
+    var desktopItem = Register(desktopDrop, path => path == desktop ? "Desktop from Shell" : null);
+    string downloadsDrop = downloads.ToUpperInvariant() + "\\";
+    var downloadsItem = Register(downloadsDrop, path => path == downloads ? "Downloads from Shell" : null);
+    Require(desktopItem.Name == "Desktop from Shell" && desktopItem.Target == desktopDrop &&
+        downloadsItem.Name == "Downloads from Shell" && downloadsItem.Target == downloadsDrop,
+        "known folder display names or original target paths were lost");
+
+    foreach (string? unavailableName in new[] { null, "", " ", "invalid\nname" })
+        Require(Register(downloads, _ => unavailableName).Name == "Incoming", "known folder name fallback");
+
+    foreach (string path in new[] { subfolder, other, file })
+    {
+        var item = Register(path, _ => throw new Exception("Unrelated path reached Shell name lookup"));
+        Require(item.Target == path && item.Name == Path.GetFileName(path), "ordinary target changed");
+    }
+
+    desktopItem.Name = "User-edited name";
+    var group = new Group("Known folders") { Items = [desktopItem, downloadsItem] };
+    var store = new SettingsStore(Path.Combine(root, "known-folders", "settings.json"));
+    store.Save(new Settings { Groups = [group], SelectedGroupId = group.Id });
+    var reloaded = store.LoadExisting().Groups.Single().Items;
+    Require(reloaded[0].Id == desktopItem.Id && reloaded[0].Name == desktopItem.Name &&
+        reloaded[0].Target == desktopDrop && reloaded[1].Id == downloadsItem.Id &&
+        reloaded[1].Name == downloadsItem.Name && reloaded[1].Target == downloadsDrop,
+        "known folder names, IDs or targets changed during reload");
 }
 
 static async Task CheckCustomIcons(string root, string executable)

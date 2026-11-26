@@ -10,9 +10,19 @@ internal static class ItemRegistration
 
     internal static Item FromDroppedPath(string? path, string? shellName)
     {
+#if LAUNCHER_GENERAL
+        return FromDroppedPath(path, shellName, ReadKnownFolderDisplayName);
+#else
+        return FromDroppedPath(path, shellName, null);
+#endif
+    }
+
+    internal static Item FromDroppedPath(string? path, string? shellName, Func<string, string?>? readKnownFolderName)
+    {
         if (path is null || !Path.IsPathFullyQualified(path))
             throw new ArgumentException("ファイルまたはフォルダーのパスを取得できません。");
-        string? name = GetDriveName(path) ?? shellName ?? GetShortcutName(path) ??
+        string? name = GetDriveName(path) ?? shellName ?? readKnownFolderName?.Invoke(path) ??
+            GetShortcutName(path) ??
             Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
         if (string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl)) name = path;
         // An enumerated network share can be registered before the user has access to it.
@@ -21,6 +31,54 @@ internal static class ItemRegistration
             ItemLauncher.CreateStartInfo(name, path, null, null);
         return new Item { Name = name, Target = path };
     }
+
+#if LAUNCHER_GENERAL
+    private static readonly Guid DesktopFolderId = new("B4BFCC3A-DB2C-424C-B029-7FE99A87C641");
+    private static readonly Guid DownloadsFolderId = new("374DE290-123F-4565-9164-39C4925E467B");
+
+    private static string? ReadKnownFolderDisplayName(string path) =>
+        ReadKnownFolderDisplayName(path, GetKnownFolderPath, ReadShellDisplayName);
+
+    internal static string? ReadKnownFolderDisplayName(string path, Func<Guid, string?> getFolderPath,
+        Func<string, string?> readShellName)
+    {
+        if (path.Any(char.IsControl)) return null;
+
+        string fullPath = NormalizePath(path);
+        string? folderPath = getFolderPath(DesktopFolderId);
+        if (!Matches(folderPath)) folderPath = getFolderPath(DownloadsFolderId);
+        if (!Matches(folderPath)) return null;
+
+        string? name = readShellName(folderPath!);
+        return string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl) ? null : name;
+
+        bool Matches(string? knownPath) => knownPath is not null &&
+            string.Equals(fullPath, NormalizePath(knownPath), StringComparison.OrdinalIgnoreCase);
+
+        static string NormalizePath(string value) =>
+            Path.GetFullPath(value).Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar)
+                .TrimEnd(Path.DirectorySeparatorChar);
+    }
+
+    private static string? GetKnownFolderPath(Guid id)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+
+        // Resolve the configured path without probing any redirected network location.
+        const uint dontVerify = 0x4000; // KF_FLAG_DONT_VERIFY
+        IntPtr path = IntPtr.Zero;
+        try
+        {
+            return SHGetKnownFolderPath(in id, dontVerify, IntPtr.Zero, out path) >= 0
+                ? Marshal.PtrToStringUni(path)
+                : null;
+        }
+        finally { Marshal.FreeCoTaskMem(path); }
+    }
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    private static extern int SHGetKnownFolderPath(in Guid id, uint flags, IntPtr token, out IntPtr path);
+#endif
 
     private static string? GetDriveName(string path)
     {
