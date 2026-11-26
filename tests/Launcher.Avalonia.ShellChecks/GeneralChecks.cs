@@ -315,6 +315,9 @@ static void CheckKnownFolderNames(string root)
 
 static async Task CheckCustomIcons(string root, string executable)
 {
+    Require(!ShellIcons.HasVisiblePixels([0, 0, 0, 0, 255, 255, 255, 0]), "zero alpha must ignore RGB");
+    Require(ShellIcons.HasVisiblePixels([0, 0, 0, 0, 0, 0, 0, 1]), "alpha 1 must remain visible");
+    Require(ShellIcons.HasVisiblePixels([0, 0, 0, 0, 66, 66, 66, 66]), "faint premultiplied pixels must remain visible");
     string path = Path.Combine(root, "icons", "settings.json");
     var store = new SettingsStore(path);
     _ = store.Load();

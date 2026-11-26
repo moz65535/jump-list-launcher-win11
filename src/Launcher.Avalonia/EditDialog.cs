@@ -103,8 +103,17 @@ internal sealed class EditDialog : Window
             Children = { new TextBlock { Text = "アイコンのインデックス（0 始まり）", VerticalAlignment = VerticalAlignment.Center }, index }
         };
         var preview = new Image { Width = 32, Height = 32 };
+        var previewFrame = new Border
+        {
+            Child = preview,
+            Background = new SolidColorBrush(Color.FromRgb(80, 80, 80)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(136, 136, 136)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(2),
+            IsVisible = false
+        };
         var feedback = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-        var previewRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { preview, feedback } };
+        var previewRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { previewFrame, feedback } };
         panel.Children.Add(new TextBlock { Text = "アイコン" });
         panel.Children.Add(pathLabel);
         panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { choose, reset } });
@@ -159,6 +168,7 @@ internal sealed class EditDialog : Window
 
         void ClearPreview()
         {
+            previewFrame.IsVisible = false;
             preview.Source = null;
             bitmap?.Dispose();
             bitmap = null;
@@ -198,6 +208,7 @@ internal sealed class EditDialog : Window
                 if (closed || request != generation) return;
                 if (pixels is not null) bitmap = IconBitmap.Create(pixels);
                 preview.Source = bitmap;
+                previewFrame.IsVisible = bitmap is not null;
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
             {

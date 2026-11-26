@@ -77,8 +77,22 @@ internal static class ShellIcons
     {
         nint icon = ExtractCustomIcon(selection);
         if (icon == 0) return null;
-        try { return Render(icon); }
+        try
+        {
+            var pixels = Render(icon);
+            return pixels is not null && HasVisiblePixels(pixels) ? pixels : null;
+        }
         finally { DestroyIcon(icon); }
+    }
+
+    internal static bool HasVisiblePixels(ReadOnlySpan<byte> pixels)
+    {
+        // Render returns premultiplied BGRA, with alpha in the fourth byte.
+        for (int alpha = 3; alpha < pixels.Length; alpha += 4)
+        {
+            if (pixels[alpha] != 0) return true;
+        }
+        return false;
     }
 
     private static nint ExtractCustomIcon(ItemIcon selection)
