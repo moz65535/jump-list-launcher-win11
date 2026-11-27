@@ -15,6 +15,8 @@ if (args is ["--apps-folder-checks"])
     try
     {
         CheckAppsFolder(isolated.FullName);
+        await ItemOrderChecks.Run(isolated.FullName);
+        Console.WriteLine("PASS: General ItemOrderChecks");
         Console.WriteLine("PASS: AppsFolder identity, settings, cold item selection and link definition");
     }
     finally { isolated.Delete(recursive: true); }

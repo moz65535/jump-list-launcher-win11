@@ -28,7 +28,7 @@
     <Compile Remove="GeneralChecks.cs;GeneralShellTestChecks.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(LauncherShellMode)' == 'General' or '$(LauncherShellMode)' == 'GeneralShellTest'">
-    <Compile Remove="Program.cs;CategoryChecks.cs;SeparatorChecks.cs;ItemOrderChecks.cs;AutoSyncChecks.cs" />
+    <Compile Remove="Program.cs;CategoryChecks.cs;SeparatorChecks.cs;AutoSyncChecks.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\GeneralFileLease.cs" Link="GeneralFileLease.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\GeneralShellSetup.cs" Link="GeneralShellSetup.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\GeneralShellHistory.cs" Link="GeneralShellHistory.cs" />
