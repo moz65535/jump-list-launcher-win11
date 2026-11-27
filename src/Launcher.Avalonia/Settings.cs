@@ -116,6 +116,13 @@ public sealed class Settings
     public List<CategorySet> CategorySets { get; set; } = [];
     public Guid? SelectedCategorySetId { get; set; }
 
+    // null = not stored (use the defaults); an empty list is an intentional empty palette.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? EmojiPalette { get; set; }
+
+    [JsonIgnore]
+    internal IReadOnlyList<string> EffectiveEmojiPalette => EmojiPalette ?? [.. AvaloniaApp.EmojiPalette.Defaults];
+
     [JsonIgnore]
     internal CategorySet? SelectedCategorySet =>
         CategorySets.FirstOrDefault(set => set.Id == SelectedCategorySetId) ?? CategorySets.FirstOrDefault();
@@ -308,6 +315,8 @@ internal sealed class SettingsStore(string path)
             g.Items.Select(i => i.Id).Distinct().Count() != g.Items.Count) ||
             result.Groups.Select(g => g.Id).Distinct().Count() != result.Groups.Count)
             throw new InvalidDataException("設定の構造が不正です。");
+        if (result.EmojiPalette?.Any(entry => string.IsNullOrWhiteSpace(entry) || entry.Any(char.IsWhiteSpace)) == true)
+            throw new InvalidDataException("絵文字・記号パレットの構造が不正です。");
         result.NormalizeCategorySets();
         foreach (var group in result.Groups)
         {

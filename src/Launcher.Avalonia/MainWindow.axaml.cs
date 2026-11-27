@@ -142,11 +142,14 @@ public sealed partial class MainWindow
         shellTarget.Text = "Shell反映対象: " + target;
     }
 
-    private void SaveSettings()
+    private void SaveSettings() => SaveSettings(allowDeferral: true);
+
+    private void SaveSettings(bool allowDeferral)
     {
 #if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
         // Editing callers keep their accepted changes in memory on deferral.
-        var deferredReason = store.SaveOrDefer(settings);
+        if (!allowDeferral) store.Save(settings);
+        var deferredReason = allowDeferral ? store.SaveOrDefer(settings) : null;
         bool wasPending = savePending;
         savePending = deferredReason is not null;
         if (savePending)

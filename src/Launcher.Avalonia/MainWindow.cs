@@ -155,6 +155,8 @@ public sealed partial class MainWindow : Window
 #if !LAUNCHER_GENERAL_SHELL_TEST
             dialog.StartSyncRequested += () => sync.Start(updateShell.IsEnabled, groups.SelectedItem as Group);
 #endif
+            dialog.SavePaletteRequested += SavePalette;
+            dialog.SetPalette(settings.EffectiveEmojiPalette);
             dialog.StopSyncRequested += sync.Stop;
             dialog.DetailsRequested += () => ShowStatusDetails(dialog);
             SettingsDialog.FitToScreen(dialog, this);
@@ -295,13 +297,34 @@ public sealed partial class MainWindow : Window
         refreshShellControls();
     }
 
+    // The palette is an app preference only: no JumpList update is triggered by saving it.
+    private bool SavePalette(List<string> palette)
+    {
+        if (!CanEdit()) return false;
+        var previous = settings.EmojiPalette;
+        settings.EmojiPalette = palette;
+        try
+        {
+            // The dialog keeps the draft until this explicit save reaches disk.
+            SaveSettings(allowDeferral: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            settings.EmojiPalette = previous;
+            ShowError("パレットを保存できません。パレットの保存を再試行できます: " + ex.Message);
+            return false;
+        }
+        ShowError("");
+        return true;
+    }
+
 #if LAUNCHER_GENERAL
     private async Task EditCategorySets(Window owner)
     {
         if (settings.DisplayMode != LauncherDisplayMode.MultipleCategories || !CanEdit()) return;
         var draft = new CategorySetDraft(settings);
         var dialog = new CategorySetsDialog(draft, settings.Groups, () =>
-            CanEdit() && draft.TrySave(settings, Save));
+            CanEdit() && draft.TrySave(settings, Save), settings.EffectiveEmojiPalette);
         SettingsDialog.FitToScreen(dialog, owner);
         if (await dialog.ShowDialog<bool>(owner)) sync.SelectionChanged(groups.SelectedItem as Group);
         refreshShellControls();
@@ -312,7 +335,7 @@ public sealed partial class MainWindow : Window
     {
         if (settings.DisplayMode != LauncherDisplayMode.CustomCategory ||
             !CanEdit() || groups.SelectedItem is not Group group) return;
-        var dialog = new EditDialog("カテゴリ名を変更", group.CategoryDisplayName);
+        var dialog = new EditDialog("カテゴリ名を変更", group.CategoryDisplayName, palette: settings.EffectiveEmojiPalette);
         if (await dialog.ShowDialog<bool>(owner)) SetCategoryName(group, dialog.NameValue);
     }
     private void SetCategoryName(Group group, string name)
@@ -464,14 +487,14 @@ public sealed partial class MainWindow : Window
     private async Task AddGroup()
     {
         if (!CanEdit()) return;
-        var dialog = new EditDialog("グループを追加", "新しいグループ", selectInitialName: true);
+        var dialog = new EditDialog("グループを追加", "新しいグループ", selectInitialName: true, palette: settings.EffectiveEmojiPalette);
         if (!await dialog.ShowDialog<bool>(this) || !CanEdit()) return;
         var group = new Group(dialog.NameValue) { Order = settings.Groups.Count == 0 ? 0 : settings.Groups.Max(g => g.Order) + 1 };
         settings.Groups.Add(group); RefreshGroups(group); SelectionChanged();
     }
     private async Task RenameGroup()
     {
-        if (!CanEdit() || groups.SelectedItem is not Group group) return; var dialog = new EditDialog("グループ名を変更", group.Name);
+        if (!CanEdit() || groups.SelectedItem is not Group group) return; var dialog = new EditDialog("グループ名を変更", group.Name, palette: settings.EffectiveEmojiPalette);
         if (!await dialog.ShowDialog<bool>(this) || !CanEdit() || !settings.Groups.Contains(group)) return;
         group.Name = dialog.NameValue;
         RefreshGroups(group);
@@ -491,7 +514,7 @@ public sealed partial class MainWindow : Window
     }
     private async Task AddItem()
     {
-        if (!CanEdit() || groups.SelectedItem is not Group group) return; var dialog = new EditDialog("アイテムを追加", "", isItem: true);
+        if (!CanEdit() || groups.SelectedItem is not Group group) return; var dialog = new EditDialog("アイテムを追加", "", isItem: true, palette: settings.EffectiveEmojiPalette);
         if (!await dialog.ShowDialog<bool>(this) || !CanEdit() || !settings.Groups.Contains(group)) return;
         var item = new Item
         {
@@ -537,7 +560,7 @@ public sealed partial class MainWindow : Window
     }
     private async Task EditItem()
     {
-        if (!CanEdit() || groups.SelectedItem is not Group group || SingleSelectedItem is not { Kind: "Task" } item) return; var dialog = new EditDialog("アイテムを編集", item.Name, item, true);
+        if (!CanEdit() || groups.SelectedItem is not Group group || SingleSelectedItem is not { Kind: "Task" } item) return; var dialog = new EditDialog("アイテムを編集", item.Name, item, true, palette: settings.EffectiveEmojiPalette);
         if (!await dialog.ShowDialog<bool>(this) || !CanEdit() || !settings.Groups.Contains(group) || !group.Items.Contains(item)) return;
         var previous = (item.Name, item.Target, item.Arguments, item.WorkingDirectory, item.RunAsAdministrator, item.CustomIcon);
         (item.Name, item.Target, item.Arguments, item.WorkingDirectory, item.RunAsAdministrator, item.CustomIcon) =

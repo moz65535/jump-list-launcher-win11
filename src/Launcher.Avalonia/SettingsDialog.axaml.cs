@@ -10,12 +10,14 @@ internal sealed partial class SettingsDialog : Window
         string BuildMode, string GateStatus, string SyncStatus, string EffectiveMode, string? CategorySetName);
 
     private bool updating;
+    private IReadOnlyList<string> savedPalette = [];
 
     internal event Action<LauncherDisplayMode>? DisplayModeRequested;
     internal event Func<Task>? EditCategoryRequested;
     internal event Func<Task>? EditCategorySetsRequested;
     internal event Action? CopyCategoryRequested;
     internal event Func<Task>? DeleteShellRequested;
+    internal event Func<List<string>, bool>? SavePaletteRequested;
     internal event Action? StartSyncRequested;
     internal event Action? StopSyncRequested;
     internal event Func<Task>? DetailsRequested;
@@ -33,6 +35,26 @@ internal sealed partial class SettingsDialog : Window
         editCategorySets.Click += async (_, _) => { if (EditCategorySetsRequested is { } request) await request(); };
         copyCategory.Click += (_, _) => CopyCategoryRequested?.Invoke();
         deleteShell.Click += async (_, _) => { if (DeleteShellRequested is { } request) await request(); };
+        // Edits stay in the text box until saved; closing the dialog discards them.
+        paletteText.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == TextBox.TextProperty)
+                UpdatePaletteEditStatus(EmojiPalette.Parse(paletteText.Text));
+        };
+        savePalette.Click += (_, _) =>
+        {
+            var entries = EmojiPalette.Parse(paletteText.Text);
+            if (SavePaletteRequested?.Invoke(entries) == true)
+            {
+                savedPalette = entries;
+                SetPaletteStatus("パレットを保存しました");
+            }
+            else
+            {
+                UpdatePaletteEditStatus(entries);
+            }
+        };
+        resetPalette.Click += (_, _) => paletteText.Text = EmojiPalette.Format(EmojiPalette.Defaults);
         startSync.Click += (_, _) => StartSyncRequested?.Invoke();
         stopSync.Click += (_, _) => StopSyncRequested?.Invoke();
         showDetails.Click += async (_, _) => { if (DetailsRequested is { } request) await request(); };
@@ -52,6 +74,7 @@ internal sealed partial class SettingsDialog : Window
             _ => ""
         };
         displayMode.IsEnabled = state.CanEdit;
+        SetPaletteEditable(state.CanEdit);
         bool showSets = state.CategorySetName is not null && state.DisplayMode == LauncherDisplayMode.MultipleCategories;
         selectedCategorySet.IsVisible = editCategorySets.IsVisible = showSets;
         selectedCategorySet.Text = $"設定で選択中のセット（JumpList への反映は未対応）: {state.CategorySetName}";
@@ -68,6 +91,24 @@ internal sealed partial class SettingsDialog : Window
         syncStatus.Text = state.SyncStatus;
         effectiveMode.Text = state.EffectiveMode;
     }
+
+    internal void SetPalette(IReadOnlyList<string> palette)
+    {
+        savedPalette = palette;
+        paletteText.Text = EmojiPalette.Format(palette);
+        SetPaletteStatus(null);
+    }
+
+    private void UpdatePaletteEditStatus(IReadOnlyList<string> entries) =>
+        SetPaletteStatus(entries.SequenceEqual(savedPalette, StringComparer.Ordinal) ? null : "未保存の変更があります");
+
+    private void SetPaletteStatus(string? message)
+    {
+        paletteStatus.Text = message;
+        paletteStatus.IsVisible = message is not null;
+    }
+
+    internal void SetPaletteEditable(bool editable) => savePalette.IsEnabled = resetPalette.IsEnabled = paletteText.IsEnabled = editable;
 
     internal void UpdateFeedback(string? save, string? message)
     {

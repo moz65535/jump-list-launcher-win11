@@ -6,7 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/Launcher.Avalonia.Setup/DistributionZip.cs;../../src/Launcher.Avalonia.Setup/GeneralDeployment.cs" />
-    <Compile Include="../../src/Launcher.Avalonia/GeneralFileLease.cs;../../src/Launcher.Avalonia/GeneralShellSetup.cs;../../src/Launcher.Avalonia/GeneralShellHistory.cs;../../src/Launcher.Avalonia/ShellProfile.cs;../../src/Launcher.Avalonia/ShellSafety.cs;../../src/Launcher.Avalonia/Settings.cs" />
+    <Compile Include="../../src/Launcher.Avalonia/GeneralFileLease.cs;../../src/Launcher.Avalonia/GeneralShellSetup.cs;../../src/Launcher.Avalonia/GeneralShellHistory.cs;../../src/Launcher.Avalonia/ShellProfile.cs;../../src/Launcher.Avalonia/ShellSafety.cs;../../src/Launcher.Avalonia/Settings.cs;../../src/Launcher.Avalonia/EmojiPalette.cs" />
     <Compile Include="../../src/Launcher.Avalonia/ShellFolder.Policy.cs" />
   </ItemGroup>
 </Project>

@@ -10,6 +10,7 @@ internal sealed class CategorySetsDialog : Window
 {
     private readonly CategorySetDraft draft;
     private readonly Group[] groups;
+    private readonly IReadOnlyList<string> palette;
     private readonly ListBox sets = new();
     private readonly TextBlock emptySets = new() { Text = "セットがありません。追加してください。", TextWrapping = TextWrapping.Wrap };
     private readonly ListBox members = new();
@@ -26,9 +27,11 @@ internal sealed class CategorySetsDialog : Window
 
     private CategorySet? SelectedSet => sets.SelectedItem as CategorySet;
 
-    internal CategorySetsDialog(CategorySetDraft draft, IEnumerable<Group> groups, Func<bool> save)
+    internal CategorySetsDialog(CategorySetDraft draft, IEnumerable<Group> groups, Func<bool> save,
+        IReadOnlyList<string> palette)
     {
         this.draft = draft;
+        this.palette = palette;
         this.groups = groups.OrderBy(group => group.Order).ToArray();
         Title = "カテゴリセットの編集";
         Width = 700;
@@ -137,7 +140,7 @@ internal sealed class CategorySetsDialog : Window
     private async Task EditName(CategorySet? set)
     {
         var editor = new EditDialog(set is null ? "セットを追加" : "セット名を変更",
-            set?.Name ?? "新しいセット", selectInitialName: true);
+            set?.Name ?? "新しいセット", selectInitialName: true, palette: palette);
         if (!await editor.ShowDialog<bool>(this)) return;
         if (set is null)
         {

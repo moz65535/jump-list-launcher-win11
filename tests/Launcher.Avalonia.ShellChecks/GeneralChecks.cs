@@ -29,6 +29,12 @@ if (args is ["--category-set-checks"])
     return;
 }
 
+if (args is ["--emoji-palette-checks"])
+{
+    EmojiPaletteChecks.Run();
+    return;
+}
+
 if (args is ["--cold-command-checks"])
 {
     await ColdCommandChecks.Run();

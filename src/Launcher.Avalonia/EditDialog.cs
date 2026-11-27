@@ -20,7 +20,8 @@ internal sealed class EditDialog : Window
     internal string DirectoryValue => directory.Text?.Trim() ?? "";
     internal ItemIcon? CustomIconValue { get; private set; }
     internal bool RunAsAdministratorValue => runAsAdministrator.IsChecked == true;
-    internal EditDialog(string title, string initialName, Item? item = null, bool isItem = false, bool selectInitialName = false)
+    internal EditDialog(string title, string initialName, Item? item = null, bool isItem = false, bool selectInitialName = false,
+        IReadOnlyList<string>? palette = null)
     {
         addingItem = isItem && item is null;
         Title = title; Width = 560; SizeToContent = SizeToContent.Height; CanResize = false;
@@ -28,7 +29,17 @@ internal sealed class EditDialog : Window
         if (selectInitialName)
             Opened += (_, _) => { name.Focus(); name.SelectAll(); };
         var panel = new StackPanel { Margin = new Thickness(20), Spacing = 8 };
-        panel.Children.Add(new TextBlock { Text = "表示名" }); panel.Children.Add(name);
+        panel.Children.Add(new TextBlock { Text = "表示名" });
+        if (palette is null) panel.Children.Add(name);
+        else
+        {
+            var nameRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6 };
+            var paletteButton = EmojiPaletteButton.Create(name, palette);
+            Grid.SetColumn(paletteButton, 1);
+            nameRow.Children.Add(name);
+            nameRow.Children.Add(paletteButton);
+            panel.Children.Add(nameRow);
+        }
         if ((item?.AppsFolderAumid ?? item?.ShellParsingName) is { } shellName)
         {
             panel.Children.Add(new TextBlock { Text = "Windows Shell: " + shellName, TextWrapping = TextWrapping.Wrap });

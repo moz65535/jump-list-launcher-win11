@@ -30,6 +30,18 @@
                 </WrapPanel>
 
                 <Border Classes="rule" BorderThickness="0,1,0,0" Margin="0,4" />
+                <TextBlock Classes="heading" Text="絵文字・記号パレット" />
+                <TextBlock Text="名前入力欄の［😀］ボタンから挿入できる文字です。空白または改行で区切って入力してください。絵文字の追加には Windowsキー + . が利用できます。"
+                           TextWrapping="Wrap" />
+                <TextBox x:Name="paletteText" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxHeight="160"
+                         AutomationProperties.Name="絵文字・記号パレット" />
+                <WrapPanel ItemSpacing="6" LineSpacing="6">
+                    <Button x:Name="savePalette" Content="パレットを保存" />
+                    <Button x:Name="resetPalette" Content="既定値に戻す" />
+                </WrapPanel>
+                <TextBlock x:Name="paletteStatus" IsVisible="False" TextWrapping="Wrap" />
+
+                <Border Classes="rule" BorderThickness="0,1,0,0" Margin="0,4" />
                 <TextBlock Classes="heading" Text="自動同期" />
                 <TextBlock x:Name="syncStatus" />
                 <TextBlock Text="起動時は常に OFF です。OFF の間は設定を保存し、メイン画面の［JumpListに反映］で適用します。"
