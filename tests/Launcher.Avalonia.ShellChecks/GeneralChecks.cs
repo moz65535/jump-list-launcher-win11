@@ -77,6 +77,7 @@ try
 
     CheckKnownFolderNames(root.FullName);
     await CheckCustomIcons(root.FullName, executable);
+    IcoCacheChecks.Run(root.FullName, executable);
 
     var item = store.LoadExisting().Groups[0].Items[0];
     Require(ShellProfile.ParseCommand(["--run-item", item.Id.ToString("N")]) == "run-item " + item.Id.ToString("N"),

@@ -239,8 +239,13 @@ internal sealed class ShellUpdates
     {
         LastApplyResult = null;
         CategoryDeferredForSeparators = false;
+#if LAUNCHER_GENERAL
+        string? iconCache = Path.Combine(store.DirectoryPath, "IconCache");
+#else
+        string? iconCache = null;
+#endif
         var definition = plan.IconTargets.Count == 0 ? plan.Definition
-            : await Task.Run(() => WithItemIcons(plan.Definition, plan.IconTargets));
+            : await Task.Run(() => WithItemIcons(plan.Definition, plan.IconTargets, iconCache));
         JumpListDefinition? published = null;
         JumpListPlanner? planner = plan.Multiple ? context => published = ProjectSet(definition, context) : null;
         lastPublishedDefinition = null;
@@ -564,7 +569,7 @@ internal sealed class ShellUpdates
     }
 
     internal static JumpListDefinition WithItemIcons(JumpListDefinition definition,
-        IReadOnlyDictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon, string? AppsFolderAumid)> targets)
+        IReadOnlyDictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon, string? AppsFolderAumid)> targets, string? iconCache = null)
     {
         var icons = new Dictionary<string, (string Path, int Index)>(StringComparer.Ordinal);
         var resources = new Dictionary<(string Target, string? ShellName, ItemIcon? CustomIcon, string? AppsFolderAumid), (string Path, int Index)?>();
@@ -572,7 +577,11 @@ internal sealed class ShellUpdates
         {
             if (!resources.TryGetValue(target, out var location))
             {
-                resources[target] = location = ShellIcons.JumpListLocation(target.Target, target.ShellName, target.CustomIcon, target.AppsFolderAumid);
+                location = ShellIcons.JumpListLocation(target.Target, target.ShellName, target.CustomIcon, target.AppsFolderAumid);
+                // An unavailable explicit selection keeps its existing resource-or-launcher behavior.
+                if (location is null && iconCache is not null && target.CustomIcon is null)
+                    location = ShellIcons.CachedJumpListLocation(target.Target, target.ShellName, target.AppsFolderAumid, iconCache);
+                resources[target] = location;
                 if (location is null)
                     System.Diagnostics.Trace.TraceWarning($"JumpList icon resource unavailable for {arguments}; using the launcher icon.");
             }

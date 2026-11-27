@@ -187,6 +187,8 @@ public sealed class Settings
 }
 internal sealed class SettingsStore(string path)
 {
+    internal string DirectoryPath => Path.GetDirectoryName(Path.GetFullPath(path))!;
+
     internal static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ShellProfile.SettingsDirectory, "settings.json");
 #if LAUNCHER_GENERAL
     private string? loadedRevision;

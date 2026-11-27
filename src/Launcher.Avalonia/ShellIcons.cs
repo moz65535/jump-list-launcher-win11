@@ -4,7 +4,7 @@ using System.Text;
 
 namespace Launcher.AvaloniaApp;
 
-internal static class ShellIcons
+internal static partial class ShellIcons
 {
     internal const int PixelSize = 32;
     private const uint Icon = 0x100, Pidl = 8, IconLocation = 0x1000;
@@ -28,49 +28,50 @@ internal static class ShellIcons
         if (!com.Usable) return null;
         try
         {
-            nint icon = 0;
-            try
-            {
-                if (shellParsingName is not null || appsFolderAumid is not null)
-                {
-                    if (ShellFolder.TryResolveTarget(shellParsingName, appsFolderAumid, out nint pidl))
-                    {
-                        try
-                        {
-                            _ = GetPidlInfo(pidl, 0, out var info, InfoSize, Icon | Pidl);
-                            icon = info.Icon;
-                        }
-                        finally { Marshal.FreeCoTaskMem(pidl); }
-                    }
-                }
-                else if (FileTarget(target) is { } path)
-                {
-                    if (NetworkStockIconId(path) is int stockId)
-                    {
-                        // The network namespace uses these icons even for unreadable shares.
-                        // Get the same icon from Windows without opening the server or share.
-                        var stock = new StockIconInfo { Size = StockInfoSize };
-                        _ = SHGetStockIconInfo(stockId, Icon, ref stock);
-                        icon = stock.Icon;
-                    }
-                    else if (ItemLauncher.IsOpticalDriveRoot(path) || File.Exists(path) || Directory.Exists(path))
-                    {
-                        if (Path.GetExtension(path).Equals(".url", StringComparison.OrdinalIgnoreCase) &&
-                            UrlIcon(path) is { } location)
-                            icon = ExtractResourceIcon(location.Path, location.Index, large: true);
-                        if (icon == 0)
-                        {
-                            _ = GetPathInfo(path, 0, out var info, InfoSize, Icon);
-                            icon = info.Icon;
-                        }
-                    }
-                }
-                return icon == 0 ? null : Render(icon);
-            }
+            nint icon = AcquireAutomaticIcon(target, shellParsingName, appsFolderAumid, useImageList: false, out _);
+            try { return icon == 0 ? null : Render(icon); }
             finally { if (icon != 0) DestroyIcon(icon); }
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or COMException or NotSupportedException)
         { return null; }
+    }
+
+    private static nint AcquireAutomaticIcon(string target, string? shellParsingName, string? appsFolderAumid,
+        bool useImageList, out int? imageIndex)
+    {
+        imageIndex = null;
+        const uint systemIconIndex = 0x4000;
+        uint flags = useImageList ? Icon | systemIconIndex : Icon;
+        FileInfoNative info;
+        nuint result;
+        if (shellParsingName is not null || appsFolderAumid is not null)
+        {
+            if (!ShellFolder.TryResolveTarget(shellParsingName, appsFolderAumid, out nint pidl)) return 0;
+            try { result = GetPidlInfo(pidl, 0, out info, InfoSize, flags | Pidl); }
+            finally { Marshal.FreeCoTaskMem(pidl); }
+        }
+        else
+        {
+            if (FileTarget(target) is not { } path) return 0;
+            if (NetworkStockIconId(path) is int stockId)
+            {
+                // The network namespace uses these icons even for unreadable shares.
+                var stock = new StockIconInfo { Size = StockInfoSize };
+                _ = SHGetStockIconInfo(stockId, Icon, ref stock);
+                return stock.Icon;
+            }
+            if (!ItemLauncher.IsOpticalDriveRoot(path) && !File.Exists(path) && !Directory.Exists(path)) return 0;
+            if (Path.GetExtension(path).Equals(".url", StringComparison.OrdinalIgnoreCase) &&
+                UrlIcon(path) is { } location)
+            {
+                nint resource = ExtractResourceIcon(location.Path, location.Index, large: true);
+                if (resource != 0) return resource;
+            }
+            result = GetPathInfo(path, 0, out info, InfoSize, flags);
+        }
+
+        if (useImageList && result != 0 && info.Icon != 0) imageIndex = info.IconIndex;
+        return info.Icon;
     }
 
     internal static byte[]? ReadCustomPixels(ItemIcon selection)
@@ -221,14 +222,14 @@ internal static class ShellIcons
         return 0;
     }
 
-    private static byte[]? Render(nint icon)
+    private static byte[]? Render(nint icon, int size = PixelSize)
     {
         nint dc = CreateCompatibleDC(0);
         if (dc == 0) return null;
         nint bitmap = 0, previous = 0;
         try
         {
-            var header = new BitmapHeader { Size = 40, Width = PixelSize, Height = -PixelSize, Planes = 1, Bits = 32 };
+            var header = new BitmapHeader { Size = 40, Width = size, Height = -size, Planes = 1, Bits = 32 };
             bitmap = CreateDIBSection(dc, in header, 0, out nint bits, 0, 0);
             if (bitmap == 0 || bits == 0) return null;
             previous = SelectObject(dc, bitmap);
@@ -236,7 +237,7 @@ internal static class ShellIcons
 
             // Draw on black and white to recover premultiplied alpha for both ARGB icons
             // and legacy icons using a monochrome AND/XOR mask.
-            const int length = PixelSize * PixelSize * 4;
+            int length = size * size * 4;
             var black = new byte[length];
             var white = new byte[length];
             Array.Fill(white, (byte)255);
@@ -253,7 +254,7 @@ internal static class ShellIcons
             bool Draw(byte[] pixels)
             {
                 Marshal.Copy(pixels, 0, bits, length);
-                if (!DrawIconEx(dc, 0, 0, icon, PixelSize, PixelSize, 0, 0, 3) || !GdiFlush()) return false;
+                if (!DrawIconEx(dc, 0, 0, icon, size, size, 0, 0, 3) || !GdiFlush()) return false;
                 Marshal.Copy(bits, pixels, 0, length);
                 return true;
             }

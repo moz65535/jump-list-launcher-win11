@@ -11,6 +11,7 @@
     <Using Include="System.Diagnostics.ProcessWindowStyle" Alias="LaunchWindowState" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellFolder.cs" Link="ShellFolder.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellIcons.cs" Link="ShellIcons.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\ShellIcons.IcoCache.cs" Link="ShellIcons.IcoCache.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ItemRegistration.cs" Link="ItemRegistration.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ExecutableInput.cs" Link="ExecutableInput.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellUpdates.cs" Link="ShellUpdates.cs" />
