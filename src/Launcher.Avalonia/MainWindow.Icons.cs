@@ -13,7 +13,7 @@ public sealed partial class MainWindow
 {
     private const int IconSlotSize = 32;
 
-    private Control BuildItemIcon(string target, string? shellParsingName, ItemIcon? customIcon)
+    private Control BuildItemIcon(string target, string? shellParsingName, ItemIcon? customIcon, string? appsFolderAumid)
     {
         var fallback = new PathIcon
         {
@@ -47,7 +47,7 @@ public sealed partial class MainWindow
         slot.AttachedToVisualTree += async (_, _) =>
         {
             if (closing || request is not null) return;
-            if (customIcon is null && shellParsingName is null && ShellIcons.FileTarget(target) is null) return;
+            if (customIcon is null && shellParsingName is null && appsFolderAumid is null && ShellIcons.FileTarget(target) is null) return;
             request = new();
             Closed += Release;
             var token = request.Token;
@@ -55,7 +55,7 @@ public sealed partial class MainWindow
             {
                 await iconWorker.WaitAsync(token);
                 byte[]? pixels;
-                try { pixels = await Task.Run(() => ShellIcons.ReadPixels(target, shellParsingName, customIcon), token); }
+                try { pixels = await Task.Run(() => ShellIcons.ReadPixels(target, shellParsingName, customIcon, appsFolderAumid), token); }
                 finally { iconWorker.Release(); }
 
                 if (pixels is null || token.IsCancellationRequested) return;

@@ -16,6 +16,19 @@ internal static partial class ShellFolder
         new("E88865EA-0E1C-4E20-9AA6-EDCD0212C87C"), // Gallery
     ];
 
+    // AUMIDs are opaque, including known-folder GUIDs followed by a relative path.
+    // Reject input that can change the scope of the AppsFolder parsing request.
+    internal static bool IsValidAppId(string? id) =>
+        !string.IsNullOrWhiteSpace(id) && id.AsSpan().Trim().Length == id.Length &&
+        !id.Any(char.IsControl) && id.IndexOfAny([':', '/', '"', '<', '>', '|', '*', '?']) < 0 &&
+        id.Split('\\').All(part => !string.IsNullOrWhiteSpace(part) && part is not "." and not "..");
+
+    // AppsFolder exposes the AUMID as the desktop-absolute parsing name in the
+    // supported namespace. This lets launch verify both values from the saved ID.
+    internal static bool MatchesAppIdentity(string? expected, string? parsingName, string? appId) =>
+        IsValidAppId(expected) && string.Equals(expected, parsingName, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(expected, appId, StringComparison.OrdinalIgnoreCase);
+
     internal static bool IsSupported(string? parsingName) =>
         parsingName is { Length: 40 } && parsingName.StartsWith("::", StringComparison.Ordinal) &&
         Guid.TryParseExact(parsingName.AsSpan(2), "B", out var id) && Roots.Contains(id);

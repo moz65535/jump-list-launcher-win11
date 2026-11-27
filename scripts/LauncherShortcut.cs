@@ -43,7 +43,7 @@ public static class LauncherShortcut
     {
         void GetCount(out uint count);
         void GetAt(uint index, out PropertyKey key);
-        void GetValue(ref PropertyKey key, out PropVariant value);
+        [PreserveSig] int GetValue(ref PropertyKey key, out PropVariant value);
         void SetValue(ref PropertyKey key, ref PropVariant value);
         void Commit();
     }
@@ -55,6 +55,39 @@ public static class LauncherShortcut
         return new PropertyKey { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
     }
 #if LAUNCHER_GENERAL
+    private static string? ReadAppId(IPropertyStore store, out int hr)
+    {
+        PropertyKey key = AppIdKey();
+        hr = store.GetValue(ref key, out PropVariant value);
+        try
+        {
+            return hr >= 0 && value.Type == 31 ? Marshal.PtrToStringUni(value.Pointer) : null;
+        }
+        finally
+        {
+            int clearResult = PropVariantClear(ref value);
+            if (hr >= 0) hr = clearResult;
+        }
+    }
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    private static extern int SHGetPropertyStoreFromIDList(IntPtr pidl, uint flags, in Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+
+    internal static string? TryReadAppId(IntPtr pidl)
+    {
+        Guid iid = typeof(IPropertyStore).GUID;
+        int hr = SHGetPropertyStoreFromIDList(pidl, 0, in iid, out IPropertyStore store);
+        try
+        {
+            string? appId = hr >= 0 && store is not null ? ReadAppId(store, out hr) : null;
+            if (hr >= 0 && appId is not null) return appId;
+            System.Diagnostics.Trace.TraceWarning($"Could not read Shell item AppUserModel.ID (0x{hr:X8}).");
+            return null;
+        }
+        finally { if (store is not null) Marshal.ReleaseComObject(store); }
+    }
+
     public static (string AppId, string Target, string Arguments, string WorkingDirectory) Read(string shortcut)
     {
         object link = new ShellLink();
@@ -70,15 +103,10 @@ public static class LauncherShortcut
                 directory.Length >= directory.Capacity - 1)
                 throw new InvalidDataException("Shortcut properties are truncated.");
 
-            PropertyKey key = AppIdKey();
-            ((IPropertyStore)link).GetValue(ref key, out PropVariant value);
-            try
-            {
-                if (value.Type != 31 || value.Pointer == IntPtr.Zero)
-                    throw new InvalidDataException("Shortcut AppUserModelID is missing.");
-                return (Marshal.PtrToStringUni(value.Pointer)!, target.ToString(), arguments.ToString(), directory.ToString());
-            }
-            finally { Marshal.ThrowExceptionForHR(PropVariantClear(ref value)); }
+            string? appId = ReadAppId((IPropertyStore)link, out int hr);
+            Marshal.ThrowExceptionForHR(hr);
+            if (appId is null) throw new InvalidDataException("Shortcut AppUserModelID is missing.");
+            return (appId, target.ToString(), arguments.ToString(), directory.ToString());
         }
         finally { Marshal.FinalReleaseComObject(link); }
     }
@@ -123,9 +151,10 @@ public static class LauncherShortcut
                 throw new InvalidDataException("Shortcut target mismatch.");
             PropertyKey key = AppIdKey();
             PropVariant value;
-            ((IPropertyStore)link).GetValue(ref key, out value);
+            int hr = ((IPropertyStore)link).GetValue(ref key, out value);
             try
             {
+                Marshal.ThrowExceptionForHR(hr);
                 if (value.Type != 31 || Marshal.PtrToStringUni(value.Pointer) != appId)
                     throw new InvalidDataException("Shortcut AppUserModelID mismatch.");
             }

@@ -29,7 +29,7 @@ internal sealed class EditDialog : Window
             Opened += (_, _) => { name.Focus(); name.SelectAll(); };
         var panel = new StackPanel { Margin = new Thickness(20), Spacing = 8 };
         panel.Children.Add(new TextBlock { Text = "表示名" }); panel.Children.Add(name);
-        if (item?.ShellParsingName is { } shellName)
+        if ((item?.AppsFolderAumid ?? item?.ShellParsingName) is { } shellName)
         {
             panel.Children.Add(new TextBlock { Text = "Windows Shell: " + shellName, TextWrapping = TextWrapping.Wrap });
         }
@@ -60,7 +60,7 @@ internal sealed class EditDialog : Window
             {
                 if (isItem && iconPath is not null && CustomIconValue is null)
                     throw new ArgumentException("アイコンのインデックスには 0 以上の整数を入力してください。");
-                if (isItem && item?.ShellParsingName is null)
+                if (isItem && item?.IsShellItem != true)
                 {
                     var input = ExecutableInput.Parse(target.Text, arguments.Text);
                     string displayName = NameValue;

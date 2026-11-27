@@ -348,7 +348,7 @@ internal sealed class ShellUpdates
 
     private const int MaxGroupItems = JumpListValidator.MaxTasks - 3;
     private sealed record ApplyPlan(JumpListDefinition Definition, bool CategoryDeferredForSeparators,
-        Dictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon)> IconTargets, string? Revision = null,
+        Dictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon, string? AppsFolderAumid)> IconTargets, string? Revision = null,
         bool Multiple = false, Guid? SetId = null);
 
     private static string Key(Guid id) => id.ToString("N");
@@ -373,14 +373,14 @@ internal sealed class ShellUpdates
                 mode, group?.Id, group?.Name,
                 Category = mode == LauncherDisplayMode.CustomCategory && group is not null && !HasSeparator(group)
                     ? group.CategoryDisplayName : null,
-                Items = group?.Items.OrderBy(i => i.Order).Select(i => new { i.Id, i.Kind, i.Name, i.Target, i.ShellParsingName, i.CustomIcon })
+                Items = group?.Items.OrderBy(i => i.Order).Select(i => new { i.Id, i.Kind, i.Name, i.Target, i.ShellParsingName, i.AppsFolderAumid, i.CustomIcon })
             }), null);
 
         var groups = SetGroups(settings).Select(g => new
         {
             g.Id, g.Name,
             Items = g.Items.Where(i => i.Kind == "Task").OrderBy(i => i.Order).Select(i =>
-                new { i.Id, i.Name, i.Target, i.ShellParsingName, i.CustomIcon, i.JumpListVisibility })
+                new { i.Id, i.Name, i.Target, i.ShellParsingName, i.AppsFolderAumid, i.CustomIcon, i.JumpListVisibility })
         });
         var tracked = settings.Groups.SelectMany(g => g.Items).Where(i => i.Kind == "Task")
             .OrderBy(i => i.Id).Select(i => new { i.Id, i.JumpListVisibility });
@@ -501,12 +501,12 @@ internal sealed class ShellUpdates
                 if (!excluded.Contains(Key(item.Id))) yield return item;
             }
         }
-        var iconTargets = new Dictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon)>(StringComparer.Ordinal);
+        var iconTargets = new Dictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon, string? AppsFolderAumid)>(StringComparer.Ordinal);
         JumpTaskDefinition ItemLink(Item item)
         {
             string arguments = RunArguments(item.Id);
-            if (item.CustomIcon is not null || item.ShellParsingName is not null || ShellIcons.FileTarget(item.Target) is not null)
-                iconTargets[arguments] = (item.Target, item.ShellParsingName, item.CustomIcon);
+            if (item.CustomIcon is not null || item.IsShellItem || ShellIcons.FileTarget(item.Target) is not null)
+                iconTargets[arguments] = (item.Target, item.ShellParsingName, item.CustomIcon, item.AppsFolderAumid);
             return Link(item.Name, arguments);
         }
 
@@ -564,15 +564,15 @@ internal sealed class ShellUpdates
     }
 
     internal static JumpListDefinition WithItemIcons(JumpListDefinition definition,
-        IReadOnlyDictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon)> targets)
+        IReadOnlyDictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon, string? AppsFolderAumid)> targets)
     {
         var icons = new Dictionary<string, (string Path, int Index)>(StringComparer.Ordinal);
-        var resources = new Dictionary<(string Target, string? ShellName, ItemIcon? CustomIcon), (string Path, int Index)?>();
+        var resources = new Dictionary<(string Target, string? ShellName, ItemIcon? CustomIcon, string? AppsFolderAumid), (string Path, int Index)?>();
         foreach (var (arguments, target) in targets)
         {
             if (!resources.TryGetValue(target, out var location))
             {
-                resources[target] = location = ShellIcons.JumpListLocation(target.Target, target.ShellName, target.CustomIcon);
+                resources[target] = location = ShellIcons.JumpListLocation(target.Target, target.ShellName, target.CustomIcon, target.AppsFolderAumid);
                 if (location is null)
                     System.Diagnostics.Trace.TraceWarning($"JumpList icon resource unavailable for {arguments}; using the launcher icon.");
             }

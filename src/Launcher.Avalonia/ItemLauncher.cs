@@ -162,7 +162,7 @@ internal static class ItemLauncher
         if (item.Kind != "Task") throw new InvalidOperationException("実行できないアイテムです。");
         if (item.RunAsAdministrator)
         {
-            if (item.ShellParsingName is not null)
+            if (item.IsShellItem)
                 throw new InvalidOperationException("このアイテムは管理者として実行できません。");
             var elevated = CreateElevatedStartInfo(item.Name, item.Target, item.Arguments, item.WorkingDirectory);
             const int errorCancelled = 1223;
@@ -173,7 +173,7 @@ internal static class ItemLauncher
             }
             return;
         }
-        if (item.ShellParsingName is not null)
+        if (item.IsShellItem)
         {
             ShellFolder.Open(item);
             return;

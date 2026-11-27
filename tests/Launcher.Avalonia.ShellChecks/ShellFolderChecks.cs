@@ -188,7 +188,7 @@ internal static class ShellFolderChecks
         string executable = Environment.ProcessPath!;
         var definition = ShellUpdates.CreateDefinition(new Group("fixture") { Items = [item] }, executable);
         string args = "--run-item " + item.Id.ToString("N");
-        var updated = ShellUpdates.WithItemIcons(definition, new Dictionary<string, (string, string?, ItemIcon?)> { [args] = (item.Target, null, null) });
+        var updated = ShellUpdates.WithItemIcons(definition, new Dictionary<string, (string, string?, ItemIcon?, string?)> { [args] = (item.Target, null, null, null) });
         var task = updated.Tasks.Last()!;
         Require(task.Arguments == args && task.ApplicationPath == executable &&
             task.IconResourcePath == explorer && task.IconResourceIndex == 0 && updated.Tasks[0] == definition.Tasks[0],

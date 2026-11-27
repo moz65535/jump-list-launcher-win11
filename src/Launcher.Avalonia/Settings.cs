@@ -21,6 +21,9 @@ public sealed class Item
     public string Target { get; set; } = "";
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ShellParsingName { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AppsFolderAumid { get; set; }
+    internal bool IsShellItem => ShellParsingName is not null || AppsFolderAumid is not null;
     public string Arguments { get; set; } = "";
     public string WorkingDirectory { get; set; } = "";
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -295,8 +298,11 @@ internal sealed class SettingsStore(string path)
             g.Items.Any(i => i is null || i.Id == Guid.Empty || !Enum.IsDefined(i.JumpListVisibility) || (i.Kind != "Task" && i.Kind != "Separator") ||
                 (i.ShellParsingName is not null && (i.Kind != "Task" || !ShellFolder.IsSupported(i.ShellParsingName) ||
                     i.Target != "" || i.Arguments != "" || i.WorkingDirectory != "")) ||
+                (i.AppsFolderAumid is not null && (i.Kind != "Task" || !ShellFolder.IsValidAppId(i.AppsFolderAumid) ||
+                    i.ShellParsingName is not null || i.Target != "" || i.Arguments != "" || i.WorkingDirectory != "" ||
+                    i.RunAsAdministrator)) ||
                 (i.Kind == "Task" && (string.IsNullOrWhiteSpace(i.Name) || i.Arguments is null || i.WorkingDirectory is null ||
-                    (i.ShellParsingName is null && string.IsNullOrWhiteSpace(i.Target))))) ||
+                    (!i.IsShellItem && string.IsNullOrWhiteSpace(i.Target))))) ||
             g.Items.Select(i => i.Id).Distinct().Count() != g.Items.Count) ||
             result.Groups.Select(g => g.Id).Distinct().Count() != result.Groups.Count)
             throw new InvalidDataException("設定の構造が不正です。");

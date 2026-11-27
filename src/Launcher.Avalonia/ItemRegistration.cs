@@ -32,6 +32,20 @@ internal static class ItemRegistration
         return new Item { Name = name, Target = path };
     }
 
+    internal static Item FromAppsFolderDrop(string? name, string? parsingName, string? appId, string? filePath,
+        Func<string, bool> verifyResolvedApp)
+    {
+        if (!ShellFolder.IsValidAppId(appId))
+            throw new ArgumentException("アプリの識別子を取得または確認できません。");
+        if (string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl))
+            throw new ArgumentException("アプリの表示名を取得できません。");
+        if (filePath is not null || !ShellFolder.MatchesAppIdentity(appId, parsingName, appId))
+            throw new ArgumentException("ドロップされた AppsFolder アプリの識別情報を確認できません。");
+        if (!verifyResolvedApp(appId!))
+            throw new ArgumentException("AppsFolder から同じアプリを確認できませんでした。");
+        return new Item { Name = name, AppsFolderAumid = appId };
+    }
+
 #if LAUNCHER_GENERAL
     private static readonly Guid DesktopFolderId = new("B4BFCC3A-DB2C-424C-B029-7FE99A87C641");
     private static readonly Guid DownloadsFolderId = new("374DE290-123F-4565-9164-39C4925E467B");

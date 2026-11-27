@@ -20,7 +20,7 @@ internal static class ShellIcons
             uri.IsWellFormedOriginalString() && Path.IsPathFullyQualified(uri.LocalPath) ? uri.LocalPath : null;
     }
 
-    internal static byte[]? ReadPixels(string target, string? shellParsingName, ItemIcon? customIcon = null)
+    internal static byte[]? ReadPixels(string target, string? shellParsingName, ItemIcon? customIcon = null, string? appsFolderAumid = null)
     {
         if (!OperatingSystem.IsWindows()) return null;
         if (customIcon is not null && ReadCustomPixels(customIcon) is { } pixels) return pixels;
@@ -31,9 +31,9 @@ internal static class ShellIcons
             nint icon = 0;
             try
             {
-                if (shellParsingName is not null)
+                if (shellParsingName is not null || appsFolderAumid is not null)
                 {
-                    if (ShellFolder.TryResolve(shellParsingName, out nint pidl))
+                    if (ShellFolder.TryResolveTarget(shellParsingName, appsFolderAumid, out nint pidl))
                     {
                         try
                         {
@@ -114,7 +114,7 @@ internal static class ShellIcons
         return ExtractResourceIcon(path, selection.Index, large: true);
     }
 
-    internal static (string Path, int Index)? JumpListLocation(string target, string? shellParsingName, ItemIcon? customIcon = null)
+    internal static (string Path, int Index)? JumpListLocation(string target, string? shellParsingName, ItemIcon? customIcon = null, string? appsFolderAumid = null)
     {
         if (!OperatingSystem.IsWindows()) return null;
         if (customIcon is not null)
@@ -130,9 +130,9 @@ internal static class ShellIcons
         if (!com.Usable) return null;
         try
         {
-            if (shellParsingName is not null)
+            if (shellParsingName is not null || appsFolderAumid is not null)
             {
-                if (!ShellFolder.TryResolve(shellParsingName, out nint pidl)) return null;
+                if (!ShellFolder.TryResolveTarget(shellParsingName, appsFolderAumid, out nint pidl)) return null;
                 try
                 {
                     // SHGFI_ICON would put a system image-list index in iIcon.

@@ -99,7 +99,7 @@ public sealed partial class MainWindow
         var content = new StackPanel { Children = { name }, VerticalAlignment = VerticalAlignment.Center };
         if (item.Kind == "Task")
         {
-            string detail = item.ShellParsingName is { } shellName ? "Windows Shell: " + shellName : item.Target;
+            string detail = (item.AppsFolderAumid ?? item.ShellParsingName) is { } shellName ? "Windows Shell: " + shellName : item.Target;
             content.Children.Add(new TextBlock
             {
                 Text = detail,
@@ -118,7 +118,7 @@ public sealed partial class MainWindow
         };
         if (item.Kind == "Task")
         {
-            var icon = BuildItemIcon(item.Target, item.ShellParsingName, item.CustomIcon);
+            var icon = BuildItemIcon(item.Target, item.ShellParsingName, item.CustomIcon, item.AppsFolderAumid);
             Grid.SetColumn(icon, 1);
             row.Children.Add(icon);
         }

@@ -86,6 +86,14 @@ internal static partial class ShellFolder
                         }
                         else if (ItemLauncher.IsOpticalDriveRoot(path)) requiresShellDrop = true;
                     }
+#if LAUNCHER_GENERAL
+                    else if (IsAppsFolder(source + offsets[0]))
+                    {
+                        if (items.Length != 1 || BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(offsets[i])) == 0)
+                            throw new ArgumentException("アプリは AppsFolder から1件ずつドロップしてください。");
+                        return [ReadDroppedApp(pidl, parsingName)];
+                    }
+#endif
                     else
                     {
                         throw new ArgumentException("このShell項目には対応する永続識別子がありません: " +
@@ -116,8 +124,72 @@ internal static partial class ShellFolder
     internal static bool TryResolve(string? parsingName, out nint pidl)
     {
         pidl = 0;
-        if (!IsSupported(parsingName) || !OperatingSystem.IsWindows()) return false;
-        if (SHParseDisplayName(parsingName!, 0, out pidl, 0, out _) >= 0 && pidl != 0) return true;
+        return IsSupported(parsingName) && TryParse(parsingName!, out pidl);
+    }
+
+    internal static bool TryResolveTarget(string? shellParsingName, string? appsFolderAumid, out nint pidl)
+    {
+        if (appsFolderAumid is null) return TryResolve(shellParsingName, out pidl);
+        pidl = 0;
+#if LAUNCHER_GENERAL
+        return shellParsingName is null && TryResolveApp(appsFolderAumid, out pidl);
+#else
+        return false;
+#endif
+    }
+
+#if LAUNCHER_GENERAL
+    private const string AppsFolder = "shell:AppsFolder";
+
+    private static bool IsAppsFolder(nint parent)
+    {
+        if (!TryParse(AppsFolder, out nint root)) return false;
+        try
+        {
+            if (ILIsEqual(parent, root)) return true;
+            string? canonical = GetName(root, DesktopParsing);
+            return !string.IsNullOrWhiteSpace(canonical) &&
+                string.Equals(canonical, GetName(parent, DesktopParsing), StringComparison.OrdinalIgnoreCase);
+        }
+        finally { Marshal.FreeCoTaskMem(root); }
+    }
+
+    private static Item ReadDroppedApp(nint pidl, string? parsingName)
+    {
+        string? name = GetName(pidl, NormalDisplay);
+        string? appId = LauncherShortcut.TryReadAppId(pidl);
+        return ItemRegistration.FromAppsFolderDrop(name, parsingName, appId, GetName(pidl, FileSystemPath), id =>
+        {
+            if (!TryResolveApp(id, out nint resolved)) return false;
+            Marshal.FreeCoTaskMem(resolved);
+            return true;
+        });
+    }
+
+    private static bool TryResolveApp(string appId, out nint pidl)
+    {
+        pidl = 0;
+        if (!IsValidAppId(appId) || !TryParse(AppsFolder + @"\" + appId, out nint candidate, traceFailure: true))
+            return false;
+
+        try
+        {
+            if (!MatchesAppIdentity(appId, GetName(candidate, DesktopParsing), LauncherShortcut.TryReadAppId(candidate)))
+                return false;
+            pidl = candidate;
+            return true;
+        }
+        finally { if (pidl == 0) Marshal.FreeCoTaskMem(candidate); }
+    }
+#endif
+
+    private static bool TryParse(string parsingName, out nint pidl, bool traceFailure = false)
+    {
+        pidl = 0;
+        if (!OperatingSystem.IsWindows()) return false;
+        int hr = SHParseDisplayName(parsingName, 0, out pidl, 0, out _);
+        if (hr >= 0 && pidl != 0) return true;
+        if (traceFailure) System.Diagnostics.Trace.TraceWarning($"Could not resolve AppsFolder item (0x{hr:X8}).");
         Marshal.FreeCoTaskMem(pidl);
         pidl = 0;
         return false;
@@ -136,8 +208,10 @@ internal static partial class ShellFolder
         using var com = new ShellIcons.ComApartment(2); // STA, also on the cold --run-item path.
         if (!com.Usable) throw new InvalidOperationException("Windows Shell を初期化できません。");
         if (string.IsNullOrWhiteSpace(item.Name) || item.Target != "" || item.Arguments != "" ||
-            item.WorkingDirectory != "" || !TryResolve(item.ShellParsingName, out nint pidl))
-            throw new ArgumentException("登録された特殊フォルダーを解決できません。");
+            item.WorkingDirectory != "" || !TryResolveTarget(item.ShellParsingName, item.AppsFolderAumid, out nint pidl))
+            throw new ArgumentException(item.AppsFolderAumid is null
+                ? "登録された特殊フォルダーを解決できません。"
+                : "登録されたアプリを AppsFolder で確認できません。アプリがインストールされているか確認してください。");
         try
         {
             var info = new ShellExecuteInfo
