@@ -105,11 +105,12 @@ internal sealed class CategorySetsDialog : Window
             var groupNames = this.groups.ToDictionary(group => group.Id, group => group.Name);
             foreach (var set in draft.Sets)
             {
-                var duplicate = set.GroupIds.Select(id => groupNames[id])
-                    .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
-                    .FirstOrDefault(names => names.Count() > 1);
+                draft.OriginalMembership.TryGetValue(set.Id, out var originalIds);
+                var duplicate = set.GroupIds.GroupBy(id => groupNames[id].Trim(), LauncherNames.Comparer)
+                    .FirstOrDefault(ids => ids.Count() > 1 &&
+                        (originalIds is null || ids.Any(id => !originalIds.Contains(id))));
                 if (duplicate is null) continue;
-                feedback.Text = $"セット「{set.Name}」に同名のカテゴリ「{duplicate.Key}」があります。片方を解除してください。";
+                feedback.Text = $"セット「{set.Name}」に同名のカテゴリ「{duplicate.Key}」があります。片方を解除してください。\n（大文字と小文字は区別されません）";
                 return;
             }
             if (save()) Close(true);
@@ -139,8 +140,13 @@ internal sealed class CategorySetsDialog : Window
 
     private async Task EditName(CategorySet? set)
     {
+        var otherNames = draft.Sets.Where(other => other.Id != set?.Id).Select(other => other.Name);
+        var initialName = set?.Name ?? LauncherNames.NextAvailable("新しいセット", otherNames);
         var editor = new EditDialog(set is null ? "セットを追加" : "セット名を変更",
-            set?.Name ?? "新しいセット", selectInitialName: true, palette: palette);
+            initialName, selectInitialName: true, palette: palette,
+            validateName: name => LauncherNames.Conflicts(name, otherNames, set?.Name)
+                ? "同じ名前のカテゴリーセットが既に存在します。別の名前を指定してください。\n（大文字と小文字は区別されません）"
+                : null);
         if (!await editor.ShowDialog<bool>(this)) return;
         if (set is null)
         {

@@ -21,7 +21,7 @@ internal sealed class EditDialog : Window
     internal ItemIcon? CustomIconValue { get; private set; }
     internal bool RunAsAdministratorValue => runAsAdministrator.IsChecked == true;
     internal EditDialog(string title, string initialName, Item? item = null, bool isItem = false, bool selectInitialName = false,
-        IReadOnlyList<string>? palette = null)
+        IReadOnlyList<string>? palette = null, Func<string, string?>? validateName = null)
     {
         addingItem = isItem && item is null;
         Title = title; Width = 560; SizeToContent = SizeToContent.Height; CanResize = false;
@@ -87,6 +87,12 @@ internal sealed class EditDialog : Window
                     arguments.Text = input.Arguments;
                 }
                 else if (NameValue.Length == 0) throw new ArgumentException("表示名を入力してください。");
+                if (validateName?.Invoke(NameValue) is { } nameError)
+                {
+                    error.Text = nameError;
+                    name.Focus();
+                    return;
+                }
                 Close(true);
             }
             catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)

@@ -512,17 +512,26 @@ public sealed partial class MainWindow : Window
         if (!persist || Save()) sync.SelectionChanged(group);
         refreshShellControls();
     }
+    private string? ValidateGroupName(string name, Group? current = null) =>
+        LauncherNames.Conflicts(name, settings.Groups.Where(group => group.Id != current?.Id).Select(group => group.Name), current?.Name)
+            ? "同じ名前のグループが既に存在します。別の名前を指定してください。\n（大文字と小文字は区別されません）"
+            : null;
+
     private async Task AddGroup()
     {
         if (!CanEdit()) return;
-        var dialog = new EditDialog("グループを追加", "新しいグループ", selectInitialName: true, palette: settings.EffectiveEmojiPalette);
+        var initialName = LauncherNames.NextAvailable("新しいグループ", settings.Groups.Select(group => group.Name));
+        var dialog = new EditDialog("グループを追加", initialName, selectInitialName: true,
+            palette: settings.EffectiveEmojiPalette, validateName: name => ValidateGroupName(name));
         if (!await dialog.ShowDialog<bool>(this) || !CanEdit()) return;
         var group = new Group(dialog.NameValue) { Order = settings.Groups.Count == 0 ? 0 : settings.Groups.Max(g => g.Order) + 1 };
         settings.Groups.Add(group); RefreshGroups(group); SelectionChanged();
     }
     private async Task RenameGroup()
     {
-        if (!CanEdit() || groups.SelectedItem is not Group group) return; var dialog = new EditDialog("グループ名を変更", group.Name, palette: settings.EffectiveEmojiPalette);
+        if (!CanEdit() || groups.SelectedItem is not Group group) return;
+        var dialog = new EditDialog("グループ名を変更", group.Name, palette: settings.EffectiveEmojiPalette,
+            validateName: name => ValidateGroupName(name, group));
         if (!await dialog.ShowDialog<bool>(this) || !CanEdit() || !settings.Groups.Contains(group)) return;
         group.Name = dialog.NameValue;
         RefreshGroups(group);

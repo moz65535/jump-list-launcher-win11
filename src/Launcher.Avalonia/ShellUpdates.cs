@@ -219,7 +219,7 @@ internal sealed class ShellUpdates
         {
             string message = error.Code switch
             {
-                "Category.NameDuplicate" => "表示対象のグループ名が重複しています（大文字・小文字の違いも含む）。グループ名を変更してください。",
+                "Category.NameDuplicate" => "表示対象のグループ名が重複しています。グループ名を変更してください。\n（大文字と小文字は区別されません）",
                 "Category.NameTooLong" => $"カテゴリ名は {JumpListValidator.MaxCategoryNameLength} 文字以内にしてください。",
                 "Category.NameControlChar" => "カテゴリ名に制御文字は使用できません。",
                 _ => error.Message
@@ -534,7 +534,7 @@ internal sealed class ShellUpdates
                 if (multiple && destinations.Length == 0) continue;
                 categories.Add(new()
                 {
-                    Name = multiple ? categoryGroup.Name : categoryGroup.CategoryDisplayName,
+                    Name = multiple ? categoryGroup.Name.Trim() : categoryGroup.CategoryDisplayName,
                     Destinations = destinations,
                     TasksFallback = !multiple && categoryGroup.Id == group?.Id
                         ? destinations.Select(d => JumpListEntry.ForKeyedTask(d.Key, d.Link)).ToArray() : null

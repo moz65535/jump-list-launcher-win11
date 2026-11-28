@@ -86,13 +86,36 @@ public sealed class CategorySet
     public override string ToString() => Name;
 }
 
+internal static class LauncherNames
+{
+    internal static StringComparer Comparer => StringComparer.OrdinalIgnoreCase;
+
+    internal static string NextAvailable(string baseName, IEnumerable<string> names)
+    {
+        var used = names.Select(name => name.Trim()).ToHashSet(Comparer);
+        var candidate = baseName;
+        for (int number = 2; used.Contains(candidate); number++)
+            candidate = FormattableString.Invariant($"{baseName} ({number})");
+        return candidate;
+    }
+
+    internal static bool Conflicts(string candidate, IEnumerable<string> otherNames, string? currentName = null)
+    {
+        candidate = candidate.Trim();
+        // Allow re-confirming an unchanged legacy name while other conflicts are repaired.
+        return candidate != currentName?.Trim() && otherNames.Any(name => Comparer.Equals(candidate, name.Trim()));
+    }
+}
+
 internal sealed class CategorySetDraft
 {
     internal List<CategorySet> Sets { get; }
     internal Guid? SelectedId { get; set; }
+    internal IReadOnlyDictionary<Guid, HashSet<Guid>> OriginalMembership { get; }
 
     internal CategorySetDraft(Settings settings)
     {
+        OriginalMembership = settings.CategorySets.ToDictionary(set => set.Id, set => set.GroupIds.ToHashSet());
         Sets = settings.CategorySets.Select(set => new CategorySet
         {
             Id = set.Id, Name = set.Name, GroupIds = [.. set.GroupIds]

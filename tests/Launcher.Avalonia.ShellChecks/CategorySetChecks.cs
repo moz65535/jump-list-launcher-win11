@@ -1,6 +1,7 @@
 #if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
 using Launcher.AvaloniaApp;
 using System.Text.Json;
+using ShellInterop.Core.JumpLists;
 using System.Text.Json.Nodes;
 
 internal static class CategorySetChecks
@@ -108,9 +109,44 @@ internal static class CategorySetChecks
                 Check(File.ReadAllText(path) == invalid, scenario + " file is preserved");
             }
 
+            CheckNames();
+            Console.WriteLine("PASS: name suggestions, conflict comparison, and published category validation");
             Console.WriteLine("PASS: undefined and empty sets, draft isolation, rollback, persistence, order, references and cycling");
         }
         finally { root.Delete(recursive: true); }
+    }
+
+    private static void CheckNames()
+    {
+        const string baseName = "新しいセット";
+        var draft = new CategorySetDraft(new Settings());
+        Check(LauncherNames.NextAvailable(baseName, draft.Sets.Select(set => set.Name)) == baseName, "unused base name");
+        foreach (var name in new[] { " 新しいセット ", "新しいセット (2)", "新しいセット (4)" })
+            draft.Sets.Add(new CategorySet { Id = Guid.NewGuid(), Name = name });
+        Check(LauncherNames.NextAvailable(baseName, draft.Sets.Select(set => set.Name)) == "新しいセット (3)",
+            "draft names consume the base and existing suffixes but allow holes");
+        Check(LauncherNames.NextAvailable("Group", [" group "]) == "Group (2)", "case and padding affect suggestions");
+        Check(LauncherNames.Conflicts("Group", ["Group"]) && LauncherNames.Conflicts(" group ", ["Group"]),
+            "explicit same, differently cased, or padded names conflict");
+        Check(!LauncherNames.Conflicts("Group", []) && !LauncherNames.Conflicts("Group", ["Group"], "Group") &&
+            !LauncherNames.Conflicts("新名称😀", ["Group"], "Group"), "self, unchanged legacy name, and free rename");
+
+        var first = new Group("Group") { Items = [new() { Name = "Item", Target = "item.exe" }] };
+        var second = new Group(" group ") { Items = [new() { Name = "Item", Target = "item.exe" }] };
+        var set = new CategorySet { Id = Guid.NewGuid(), Name = first.Name, GroupIds = [first.Id, second.Id] };
+        var publication = new Settings
+        {
+            DisplayMode = LauncherDisplayMode.MultipleCategories,
+            Groups = [first, second], CategorySets = [set], SelectedCategorySetId = set.Id
+        };
+        JumpListDefinition Definition() => ShellUpdates.CreateDefinition(first, Environment.ProcessPath!, publication);
+        Check(JumpListValidator.Validate(Definition()).Any(error => error.Code == "Category.NameDuplicate"),
+            "the published NuGet validator rejects trimmed and case-insensitive duplicate group headings");
+        second.Name = "Group 2";
+        var definition = Definition();
+        Check(!JumpListValidator.Validate(definition).Any(error => error.Code == "Category.NameDuplicate") &&
+            definition.Categories.SelectMany(category => category!.Destinations).Count() == 2 &&
+            set.GroupIds.SequenceEqual([first.Id, second.Id]), "rename repairs publication and preserves items and references");
     }
 
     private static void Check(bool passed, string scenario)
