@@ -35,6 +35,12 @@ if (args is ["--emoji-palette-checks"])
     return;
 }
 
+if (args is ["--theme-settings-checks"])
+{
+    ThemeSettingsChecks.Run();
+    return;
+}
+
 if (args is ["--cold-command-checks"])
 {
     await ColdCommandChecks.Run();

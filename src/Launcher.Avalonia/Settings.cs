@@ -11,6 +11,31 @@ public enum LauncherDisplayMode { Tasks, CustomCategory, MultipleCategories }
 [JsonConverter(typeof(JsonStringEnumConverter<JumpListItemVisibility>))]
 public enum JumpListItemVisibility { Visible, Excluded, RestorePending }
 
+[JsonConverter(typeof(LauncherThemeConverter))]
+public enum LauncherTheme { System, Light, Dark }
+
+internal sealed class LauncherThemeConverter : JsonConverter<LauncherTheme>
+{
+    public override LauncherTheme Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            reader.Skip();
+            return LauncherTheme.System;
+        }
+
+        return reader.GetString() switch
+        {
+            nameof(LauncherTheme.Light) => LauncherTheme.Light,
+            nameof(LauncherTheme.Dark) => LauncherTheme.Dark,
+            _ => LauncherTheme.System
+        };
+    }
+
+    public override void Write(Utf8JsonWriter writer, LauncherTheme value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToString());
+}
+
 public sealed record ItemIcon(string Path, int Index = 0);
 
 public sealed class Item
@@ -115,6 +140,7 @@ public sealed class Settings
     public Guid? SelectedGroupId { get; set; }
     public List<CategorySet> CategorySets { get; set; } = [];
     public Guid? SelectedCategorySetId { get; set; }
+    public LauncherTheme Theme { get; set; }
 
     // null = not stored (use the defaults); an empty list is an intentional empty palette.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -189,6 +215,22 @@ public sealed class Settings
                 displayMode = previousMode;
                 trackRemovals = previousTracking;
             }
+        }
+    }
+
+    internal void SaveTheme(LauncherTheme theme, Action save)
+    {
+        var previous = Theme;
+        Theme = theme;
+        bool saved = false;
+        try
+        {
+            save();
+            saved = true;
+        }
+        finally
+        {
+            if (!saved) Theme = previous;
         }
     }
 }

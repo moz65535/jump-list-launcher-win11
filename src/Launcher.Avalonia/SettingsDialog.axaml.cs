@@ -10,9 +10,12 @@ internal sealed partial class SettingsDialog : Window
         string BuildMode, string GateStatus, string SyncStatus, string EffectiveMode, string? CategorySetName);
 
     private bool updating;
+    private LauncherTheme savedTheme;
     private IReadOnlyList<string> savedPalette = [];
 
     internal event Action<LauncherDisplayMode>? DisplayModeRequested;
+    internal event Action<LauncherTheme>? ThemePreviewRequested;
+    internal event Func<LauncherTheme, bool>? SaveThemeRequested;
     internal event Func<Task>? EditCategoryRequested;
     internal event Func<Task>? EditCategorySetsRequested;
     internal event Action? CopyCategoryRequested;
@@ -22,9 +25,25 @@ internal sealed partial class SettingsDialog : Window
     internal event Action? StopSyncRequested;
     internal event Func<Task>? DetailsRequested;
 
-    public SettingsDialog()
+    public SettingsDialog(LauncherTheme theme)
     {
         InitializeComponent();
+        savedTheme = theme;
+        themeChoice.ItemsSource = new[] { "システムに従う", "ライト", "ダーク" };
+        themeChoice.SelectedIndex = (int)theme;
+        themeChoice.SelectionChanged += (_, _) =>
+        {
+            if (themeChoice.SelectedIndex >= 0)
+                ThemePreviewRequested?.Invoke((LauncherTheme)themeChoice.SelectedIndex);
+            UpdateThemeSaveButton();
+        };
+        saveTheme.Click += (_, _) =>
+        {
+            if (themeChoice.SelectedIndex < 0) return;
+            var selected = (LauncherTheme)themeChoice.SelectedIndex;
+            if (SaveThemeRequested?.Invoke(selected) == true) savedTheme = selected;
+            UpdateThemeSaveButton();
+        };
         displayMode.ItemsSource = new[] { "Tasks", "単一カテゴリ", "複数カテゴリ" };
         displayMode.SelectionChanged += (_, _) =>
         {
@@ -74,6 +93,8 @@ internal sealed partial class SettingsDialog : Window
             _ => ""
         };
         displayMode.IsEnabled = state.CanEdit;
+        themeChoice.IsEnabled = state.CanEdit;
+        UpdateThemeSaveButton();
         SetPaletteEditable(state.CanEdit);
         bool showSets = state.CategorySetName is not null && state.DisplayMode == LauncherDisplayMode.MultipleCategories;
         selectedCategorySet.IsVisible = editCategorySets.IsVisible = showSets;
@@ -91,6 +112,10 @@ internal sealed partial class SettingsDialog : Window
         syncStatus.Text = state.SyncStatus;
         effectiveMode.Text = state.EffectiveMode;
     }
+
+    private void UpdateThemeSaveButton() =>
+        saveTheme.IsEnabled = themeChoice.IsEnabled && themeChoice.SelectedIndex >= 0 &&
+            themeChoice.SelectedIndex != (int)savedTheme;
 
     internal void SetPalette(IReadOnlyList<string> palette)
     {

@@ -3,7 +3,9 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
 using System.Diagnostics;
 using ShellInterop.Core;
 using System.Security.Principal;
@@ -100,6 +102,19 @@ public sealed class App : Application
     internal App(string launchError) => this.launchError = launchError;
 
     public override void Initialize() => Styles.Add(new FluentTheme());
+
+    internal static void ApplyTheme(LauncherTheme theme)
+    {
+        Dispatcher.UIThread.VerifyAccess();
+        if (Current is not { } app) return;
+        app.RequestedThemeVariant = theme switch
+        {
+            LauncherTheme.Light => ThemeVariant.Light,
+            LauncherTheme.Dark => ThemeVariant.Dark,
+            _ => ThemeVariant.Default
+        };
+    }
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)

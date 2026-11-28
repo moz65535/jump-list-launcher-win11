@@ -34,14 +34,20 @@ public sealed partial class MainWindow : Window
 #endif
     public MainWindow()
     {
-        InitializeComponent();
+        string? loadError = null;
         try { settings = store.Load(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
         {
             settings = new();
             canSave = false;
+            loadError = ex.Message;
+        }
+        App.ApplyTheme(settings.Theme);
+        InitializeComponent();
+        if (loadError is not null)
+        {
             saveStatus.Text = "設定の保存: 停止（読み込み失敗）";
-            ShowError("設定を読み込めません。編集・保存は停止しています: " + ex.Message);
+            ShowError("設定を読み込めません。編集・保存は停止しています: " + loadError);
         }
         shell = new ShellUpdates(settings, store, RecordShellStatus, canUseSettings: () => CanUseShellSettings);
 
@@ -139,7 +145,9 @@ public sealed partial class MainWindow : Window
         async Task ShowSettings()
         {
             if (settingsDialog is not null || closing) return;
-            var dialog = new SettingsDialog();
+            var dialog = new SettingsDialog(settings.Theme);
+            dialog.ThemePreviewRequested += App.ApplyTheme;
+            dialog.SaveThemeRequested += SaveTheme;
             dialog.DisplayModeRequested += ChangeDisplayMode;
             dialog.EditCategoryRequested += () => EditCategoryName(dialog);
 #if LAUNCHER_GENERAL
@@ -168,7 +176,11 @@ public sealed partial class MainWindow : Window
                 RefreshShellButtons();
                 await dialog.ShowDialog(this);
             }
-            finally { settingsDialog = null; }
+            finally
+            {
+                settingsDialog = null;
+                App.ApplyTheme(settings.Theme);
+            }
         }
 
         updateShell.Click += async (_, _) => await sync.ManualUpdateAsync(groups.SelectedItem as Group);
@@ -295,6 +307,22 @@ public sealed partial class MainWindow : Window
             sync.SelectionChanged(groups.SelectedItem as Group);
         }
         refreshShellControls();
+    }
+
+    private bool SaveTheme(LauncherTheme theme)
+    {
+        if (!CanEdit()) return false;
+        try
+        {
+            settings.SaveTheme(theme, () => SaveSettings(allowDeferral: false));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            ShowError("テーマを保存できません。設定の保存を再試行できます: " + ex.Message);
+            return false;
+        }
+        ShowError("");
+        return true;
     }
 
     // The palette is an app preference only: no JumpList update is triggered by saving it.

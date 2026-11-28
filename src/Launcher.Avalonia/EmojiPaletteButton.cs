@@ -41,7 +41,7 @@ internal static class EmojiPaletteButton
         // The guide sits outside the ScrollViewer so it stays visible while scrolling and when the palette is empty.
         var guide = new TextBlock
         {
-            Text = Guide, FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap,
+            Text = Guide, FontSize = 12, TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(4, 8, 4, 0)
         };
         const int entrySize = 40;
