@@ -7,6 +7,7 @@
     <DefineConstants Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">$(DefineConstants);LAUNCHER_DEVELOPMENT_VM</DefineConstants>
     <DefineConstants Condition="'$(LauncherShellMode)' == 'General'">$(DefineConstants);LAUNCHER_GENERAL</DefineConstants>
     <DefineConstants Condition="'$(LauncherShellMode)' == 'GeneralShellTest'">$(DefineConstants);LAUNCHER_GENERAL;LAUNCHER_GENERAL_SHELL_TEST</DefineConstants>
+    <DefineConstants Condition="'$(LauncherShellMode)' == 'UiReview'">$(DefineConstants);LAUNCHER_SHELL_DISABLED;LAUNCHER_UI_REVIEW</DefineConstants>
     <DefineConstants Condition="'$(LauncherShellMode)' == 'Disabled'">$(DefineConstants);LAUNCHER_SHELL_DISABLED</DefineConstants>
     <DefineConstants Condition="'$(LauncherShellMode)' == 'GeneralShellTest' and '$(GeneralShellTestAllowDelete)' == 'true'">$(DefineConstants);LAUNCHER_GENERAL_SHELL_TEST_DELETE</DefineConstants>
     <BaseOutputPath Condition="'$(LauncherShellMode)' == 'GeneralShellTest' and '$(GeneralShellTestAllowDelete)' == 'true'">bin/$(LauncherShellMode)/DeleteTest/</BaseOutputPath>
@@ -19,8 +20,8 @@
   <Target Name="ValidateLauncherShellMode">
     <Error Condition="'$(GeneralShellTestAllowDelete)' != '' and ('$(LauncherShellMode)' != 'GeneralShellTest' or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(GeneralShellTestAllowDelete)', '\A(true|false)\z')))"
            Text="GeneralShellTestAllowDelete must be true or false and is only valid in GeneralShellTest." />
-    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(LauncherShellMode)', '\A(Disabled|DevelopmentVm|General|GeneralShellTest)\z'))"
-           Text="LauncherShellMode must be Disabled, DevelopmentVm, General, or GeneralShellTest (case-sensitive)." />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(LauncherShellMode)', '\A(Disabled|DevelopmentVm|General|GeneralShellTest|UiReview)\z'))"
+           Text="LauncherShellMode must be Disabled, DevelopmentVm, General, GeneralShellTest, or UiReview (case-sensitive)." />
     <Error Condition="'$(LauncherShellMode)' != 'GeneralShellTest' and '$(GeneralShellTestGuestSid)' != ''"
            Text="GeneralShellTestGuestSid is only valid in GeneralShellTest." />
     <Error Condition="'$(LauncherShellMode)' != 'GeneralShellTest' and '$(GeneralShellTestGuestSessionId)' != ''"

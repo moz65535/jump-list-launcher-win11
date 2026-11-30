@@ -12,7 +12,13 @@ internal static class DirectShellChecks
 
     private static void Run(string root)
     {
-        string scope = Guid.NewGuid().ToString("N");
+        const string sid = "S-1-5-21-1-2-3-1001";
+        string scope = ShellProfile.DirectScope("fixture", sid);
+        Require(Guid.TryParseExact(scope, "N", out _) &&
+            ShellProfile.DirectScope("fixture", sid) == scope &&
+            ShellProfile.DirectScope("review", sid) != scope &&
+            ShellProfile.DirectScope("fixture", "S-1-5-21-1-2-3-1002") != scope,
+            "scope stable per profile and SID");
         string appId = "Fixtures.Direct";
         string executable = Path.Combine(root, "launcher.exe");
         File.WriteAllBytes(executable, []);
@@ -74,7 +80,9 @@ internal static class DirectShellChecks
         Require(service.Apply(first.Id, recover: true) == DirectShellOutcome.Alternative &&
             service.Resolve(arguments)?.Arguments == "one", "explicit recovery and historical launch");
         next = DirectShellOutcome.Normal;
-        Require(service.Delete(first.Id, edited.Snapshot!.Revision!) == DirectShellOutcome.Deleted &&
+        Require(service.Delete(first.Id, edited.Snapshot!.Revision!, expectedActive: false) == DirectShellOutcome.Rejected &&
+            store.Load().Snapshot!.Settings.JumpLists.Length == 2, "changed active status rejects unconfirmed switch");
+        Require(service.Delete(first.Id, edited.Snapshot.Revision!, expectedActive: true) == DirectShellOutcome.Deleted &&
             store.Load().Snapshot!.Settings.JumpLists.Single().Id == second.Id, "active deletion switches first");
         before = calls;
         Require(service.Navigate(false) == DirectShellOutcome.Skipped && calls == before, "one list does not publish");
@@ -97,9 +105,36 @@ internal static class DirectShellChecks
             "cold/warm handler returns same completion for duplicate request");
         dispatcher.StopAccepting().GetAwaiter().GetResult();
         Require(dispatcher.Accept(Guid.NewGuid(), arguments) is null, "shutdown rejects new request");
+        CheckDirectPipe(service, arguments).GetAwaiter().GetResult();
         CheckFaultsAndRemovals(root, scope, executable, appId, task, categoryItem);
         CheckDeleteConflict(root, scope, executable, appId);
         Console.WriteLine("PASS: DirectShell projection, history, journal, navigation, deletion, simulated logs and dispatch");
+    }
+
+    private static async Task CheckDirectPipe(DirectShellService service, string arguments)
+    {
+        string pipe = Launcher.AvaloniaApp.Program.IpcName + ".ui01-" + Guid.NewGuid().ToString("N");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var request = Guid.NewGuid();
+        var early = AppIpc.SendDirectAsync(pipe, request, arguments, timeout.Token);
+        int launches = 0;
+        int activations = 0;
+        var dispatcher = new DirectCommandDispatcher(service, _ => Interlocked.Increment(ref launches),
+            () => Interlocked.Increment(ref activations));
+        await using var ipc = new AppIpc(pipe, action => action(), _ => Interlocked.Increment(ref activations),
+            dispatcher.AcceptEnvelope);
+
+        Require(await early == DirectIpcReceipt.Accepted, "request waits for unique fixture pipe");
+        Require(await AppIpc.SendDirectAsync(pipe, request, arguments, timeout.Token) == DirectIpcReceipt.Accepted,
+            "same request can observe an acceptance again");
+        Require(!await AppIpc.SendAsync(pipe, "next", timeout.Token), "legacy navigation rejected on wire");
+        Require(await AppIpc.SendAsync(pipe, "activate", timeout.Token), "legacy activation retained");
+        Require(await AppIpc.SendDirectAsync(pipe, Guid.NewGuid(), "--activate", timeout.Token) ==
+            DirectIpcReceipt.Accepted, "new activation accepted");
+        await dispatcher.StopAccepting();
+        Require(launches == 1 && activations == 2, "duplicate launch suppressed and accepted actions drained");
+        Require(await AppIpc.SendDirectAsync(pipe, Guid.NewGuid(), arguments, timeout.Token) ==
+            DirectIpcReceipt.Rejected, "stopping dispatcher rejects new wire requests");
     }
 
     private static void CheckFaultsAndRemovals(string root, string scope, string executable,

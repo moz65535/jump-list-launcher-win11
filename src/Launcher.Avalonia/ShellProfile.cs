@@ -40,6 +40,13 @@ internal static class ShellProfile
 #error Missing Launcher Shell build mode.
 #endif
 
+    internal static string DirectScope(string profile, string sid)
+    {
+        string identity = "direct-v1|" + IpcPrefix + "|" + profile + "|" + sid;
+        byte[] digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity));
+        return Convert.ToHexString(digest)[..32].ToLowerInvariant();
+    }
+
     internal static string? ParseCommand(string[] args) => args switch
     {
         [] or ["--activate"] => "activate",

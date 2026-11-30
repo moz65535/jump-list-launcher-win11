@@ -113,7 +113,7 @@ internal sealed class AppIpc : IAsyncDisposable
             if (await pipe.ReadAsync(reply, cancellation) != 1) return DirectIpcReceipt.Unknown;
             return reply[0] switch { 0 => DirectIpcReceipt.Rejected, 1 => DirectIpcReceipt.Accepted, _ => DirectIpcReceipt.Unknown };
         }
-        catch (Exception ex) when (ex is OperationCanceledException or IOException)
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException)
         {
             return submitted ? DirectIpcReceipt.Unknown : DirectIpcReceipt.Unsubmitted;
         }

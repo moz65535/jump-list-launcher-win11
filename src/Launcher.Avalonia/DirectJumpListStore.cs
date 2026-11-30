@@ -58,6 +58,7 @@ internal sealed class DirectJumpListStore(string path)
             var saved = new DirectSettingsSnapshot(settings, Revision(bytes));
             string directory = Path.GetDirectoryName(path)!;
             Directory.CreateDirectory(directory);
+            RejectReparsePoint(directory);
 
             // Keep this sidecar in place so all cooperating writers lock the same file.
             string lockPath = path + ".lock";
@@ -143,6 +144,7 @@ internal sealed class DirectJumpListStore(string path)
     {
         try
         {
+            RejectReparsePoint(Path.GetDirectoryName(path)!);
             RejectReparsePoint(path);
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             using var buffer = new MemoryStream();

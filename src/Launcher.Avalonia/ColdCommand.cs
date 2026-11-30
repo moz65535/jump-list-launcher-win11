@@ -61,24 +61,9 @@ internal static class ColdCommand
         return new Outcome(exitCode, activate);
     }
 
-    // The caller owns the existing per-session single-instance mutex until
-    // the listener is closed and every accepted request has completed.
-    internal static async Task<DirectShellOutcome> RunDirectAsync(string arguments, Guid requestId,
-        string pipeName, DirectCommandDispatcher dispatcher, Action requestActivate)
-    {
-        var initial = dispatcher.Accept(requestId, arguments);
-        if (initial is null) return DirectShellOutcome.Rejected;
-        try
-        {
-            await using var ipc = new AppIpc(pipeName, action => action(), _ => requestActivate(),
-                dispatcher.AcceptEnvelope);
-            return await initial.ConfigureAwait(false);
-        }
-        finally
-        {
-            await dispatcher.StopAccepting().ConfigureAwait(false);
-        }
-    }
+    // Program retains the same receiver and dispatcher across cold activation.
+    internal static Task<DirectShellOutcome>? RunDirectAsync(string arguments, Guid requestId,
+        DirectCommandDispatcher dispatcher) => dispatcher.Accept(requestId, arguments);
 
     private static async Task<bool> MoveAsync(int direction, SettingsStore store,
         Func<ShellSession>? sessionFactory, Action<string> report)

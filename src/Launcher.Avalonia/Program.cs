@@ -1,8 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Layout;
-using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
@@ -13,7 +11,8 @@ namespace Launcher.AvaloniaApp;
 internal static class Program
 {
     internal const string IpcName = ShellProfile.IpcPrefix + ".IPC";
-    internal static string Pipe => IpcName + "." + WindowsIdentity.GetCurrent().User!.Value + "." + Process.GetCurrentProcess().SessionId;
+    internal static string Pipe => PipeName(WindowsIdentity.GetCurrent().User!.Value, Process.GetCurrentProcess().SessionId);
+    private static string PipeName(string sid, int session) => IpcName + "." + sid + "." + session;
 #if LAUNCHER_DEVELOPMENT_VM || LAUNCHER_GENERAL
     internal static bool IdentityOk { get; private set; }
 #endif
@@ -52,54 +51,127 @@ internal static class Program
         ShellMode = ShellProfile.RequestsVmShell(args);
         if (ShellMode) args = [];
 #endif
-        string? command = ShellProfile.ParseCommand(args);
-        if (command is null) { Environment.ExitCode = 2; return; }
-        using var mutex = new Mutex(true, @"Local\" + ShellProfile.IpcPrefix + ".Instance." + WindowsIdentity.GetCurrent().User!.Value + "." + Process.GetCurrentProcess().SessionId, out bool owner);
-        if (!owner)
+        using var identity = WindowsIdentity.GetCurrent();
+        string sid = identity.User!.Value;
+        using var process = Process.GetCurrentProcess();
+        int session = process.SessionId;
+#if LAUNCHER_UI_REVIEW
+        bool review = true;
+        if (args is not ([] or ["--ui-review"] or ["--activate"])) { Environment.ExitCode = 2; return; }
+#else
+        bool review = false;
+#endif
+        string profile = review ? "JumpListLauncher.Avalonia.APP-30-UI01" : ShellProfile.SettingsDirectory;
+        string scope = ShellProfile.DirectScope(profile, sid);
+        string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), profile);
+        string pipe = PipeName(sid, session);
+        if (review) pipe += ".APP-30-UI01";
+        string command = args.Length == 0 || review ? "--activate" : string.Join(' ', args);
+        if (command != "--activate" && args is not [DirectShellProjection.RunVerb, _, _, _]
+            and not [DirectShellProjection.Previous or DirectShellProjection.Next, _])
         {
-            try { using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2)); Environment.ExitCode = AppIpc.SendAsync(Pipe, command, timeout.Token).GetAwaiter().GetResult() ? 0 : 1; }
-            catch (Exception e) when (e is IOException or OperationCanceledException or UnauthorizedAccessException) { Environment.ExitCode = 1; }
+            Environment.ExitCode = 2;
             return;
         }
-        string? coldError = null;
+
+        string instance = ShellProfile.IpcPrefix + ".Instance." + sid + "." + session;
+        if (review) instance += ".APP-30-UI01";
+        using var mutex = new Mutex(true, @"Local\" + instance, out bool owner);
+        var request = Guid.NewGuid();
+        if (!owner)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            var receipt = AppIpc.SendDirectAsync(pipe, request, command, timeout.Token).GetAwaiter().GetResult();
+            Trace.WriteLine($"Direct command IPC receipt: {receipt}");
+            if (receipt != DirectIpcReceipt.Unsubmitted || !TryAcquire(mutex))
+            {
+                Environment.ExitCode = receipt == DirectIpcReceipt.Accepted ? 0 : 1;
+                return;
+            }
+            // No bytes were submitted. Only the next elected owner may handle this request.
+        }
         try
         {
-            if (command == "activate")
+            InitializeShellIdentity();
+            var store = new DirectJumpListStore(Path.Combine(directory, DirectJumpListStore.FileName));
+            string appId = ShellProfile.AppId ?? ShellProfile.IpcPrefix;
+#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+            var service = new ShellSession().CreateDirectService(scope, message => Trace.WriteLine(message));
+#elif LAUNCHER_DEVELOPMENT_VM
+            var service = new ShellSession().CreateDirectService(store, scope, message => Trace.WriteLine(message));
+#else
+            var service = CreateDisabledService(store, directory, appId, scope);
+#endif
+            int activate = 0;
+            DirectEditorWindow? window = null;
+            void Activate()
             {
-                // No resident Launcher: "--activate" starts the normal GUI exactly like a plain launch.
-                InitializeShellIdentity();
-                AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime([]);
+                Interlocked.Exchange(ref activate, 1);
+                if (Volatile.Read(ref window) is { } current)
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (current.WindowState == WindowState.Minimized) current.WindowState = WindowState.Normal;
+                        current.Activate();
+                    });
             }
-            else if (IpcCommand.TryParse(command, out var parsed) && parsed.Verb == "run-item" && parsed.ItemId is Guid itemId)
+
+            var dispatcher = new DirectCommandDispatcher(service, review ? _ => throw new InvalidOperationException() : ItemLauncher.Start, Activate);
+            var initial = command == "--activate" ? dispatcher.Accept(request, command) :
+                ColdCommand.RunDirectAsync(command, request, dispatcher);
+            if (initial is null) { Environment.ExitCode = 2; return; }
+
+            AppIpc OpenIpc() => new(pipe, action => action(), _ => Activate(), envelope =>
+                (!review || (DirectCommandDispatcher.TryReadEnvelope(envelope, out _, out var verb) && verb == "--activate")) &&
+                dispatcher.AcceptEnvelope(envelope));
+            var ipc = OpenIpc();
+            try
             {
-                coldError = RunItemService.TryRun(itemId, new SettingsStore(SettingsStore.DefaultPath));
+                var result = initial.GetAwaiter().GetResult();
+                if (command != "--activate" && Volatile.Read(ref activate) == 0)
+                {
+                    ipc.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                    dispatcher.Drain().GetAwaiter().GetResult();
+                    if (Volatile.Read(ref activate) != 0) ipc = OpenIpc();
+                }
+                if (Volatile.Read(ref activate) != 0)
+                {
+                    AppBuilder.Configure(() => new App(() =>
+                    {
+                        var editor = new DirectEditorWindow(store, service, appId, scope, review);
+                        Volatile.Write(ref window, editor);
+                        return editor;
+                    })).UsePlatformDetect().StartWithClassicDesktopLifetime([]);
+                }
+                Trace.WriteLine($"Direct command owner result: {result}");
+                Environment.ExitCode = result is DirectShellOutcome.Skipped or DirectShellOutcome.Launched
+                    or DirectShellOutcome.Normal or DirectShellOutcome.Alternative ? 0 : 1;
             }
-            else if (IpcCommand.TryParse(command, out parsed) && parsed.Verb is "next" or "previous")
+            finally
             {
-                // No resident Launcher: this Owner applies the move and publishes it, without a window.
-                InitializeShellIdentity();
-                var outcome = ColdCommand.RunAsync(parsed.Verb, new SettingsStore(SettingsStore.DefaultPath), Pipe).GetAwaiter().GetResult();
-                Environment.ExitCode = outcome.ExitCode;
-                // An "activate" that arrived while this Owner was working still gets its window.
-                if (outcome.ActivateRequested) AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime([]);
+                var pending = dispatcher.StopAccepting();
+                ipc.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                pending.GetAwaiter().GetResult();
             }
-            else Environment.ExitCode = 1;
         }
         finally { mutex.ReleaseMutex(); }
-        if (coldError is not null)
-        {
-            RunItemService.ReportColdError(coldError);
-            AppBuilder.Configure(() => new App(coldError)).UsePlatformDetect().StartWithClassicDesktopLifetime([]);
-            Environment.ExitCode = 1;
-        }
     }
+    private static bool TryAcquire(Mutex mutex)
+    {
+        try { return mutex.WaitOne(0); }
+        catch (AbandonedMutexException) { return true; }
+    }
+
+    private static DirectShellService CreateDisabledService(DirectJumpListStore store, string directory,
+        string appId, string scope) => new(store, Path.Combine(directory, "shell", "direct-publication.json"),
+            appId, Environment.ProcessPath!, scope, _ => new(DirectShellOutcome.Skipped),
+            action => action(), simulated: false);
 }
 public sealed class App : Application
 {
-    private readonly string? launchError;
+    private readonly Func<Window>? createWindow;
 
     public App() { }
-    internal App(string launchError) => this.launchError = launchError;
+    internal App(Func<Window> createWindow) => this.createWindow = createWindow;
 
     public override void Initialize() => Styles.Add(new FluentTheme());
 
@@ -118,32 +190,7 @@ public sealed class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = launchError is null ? new MainWindow() : CreateLaunchErrorWindow(launchError);
+            desktop.MainWindow = createWindow?.Invoke();
         base.OnFrameworkInitializationCompleted();
-    }
-
-    private static Window CreateLaunchErrorWindow(string message)
-    {
-        var close = new Button { Content = "閉じる", IsCancel = true, IsDefault = true };
-        var window = new Window
-        {
-            Title = "JumpList Launcher — 起動エラー",
-            Width = 500,
-            Height = 230,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            Content = new DockPanel
-            {
-                Margin = new Thickness(16),
-                Children =
-                {
-                    close,
-                    new ScrollViewer { Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap } }
-                }
-            }
-        };
-        DockPanel.SetDock(close, Dock.Bottom);
-        close.HorizontalAlignment = HorizontalAlignment.Right;
-        close.Click += (_, _) => window.Close();
-        return window;
     }
 }

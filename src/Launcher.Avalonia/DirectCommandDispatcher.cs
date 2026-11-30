@@ -60,6 +60,11 @@ internal sealed class DirectCommandDispatcher(DirectShellService service, Action
         }
     }
 
+    internal Task Drain()
+    {
+        lock (sync) return Task.WhenAll(requests.Values.Select(entry => entry.Result));
+    }
+
     internal Task StopAccepting()
     {
         lock (sync)

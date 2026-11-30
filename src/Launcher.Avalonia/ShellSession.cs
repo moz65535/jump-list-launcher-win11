@@ -295,7 +295,8 @@ internal sealed class ShellSession
         var directory = settings.DirectoryPath;
         return new DirectShellService(new(Path.Combine(directory, DirectJumpListStore.FileName)),
             Path.Combine(directory, "shell", "direct-publication.json"), ShellProfile.AppId,
-            Environment.ProcessPath ?? "", scope, plan => PublishDirect(plan, log), WithDirectOperation,
+            Environment.ProcessPath ?? "", scope, plan => PublishDirect(plan, Path.Combine(directory, "DirectIconCache"), RequireGeneralContext, log),
+            WithDirectOperation,
             log, simulated: false);
     }
 
@@ -312,47 +313,6 @@ internal sealed class ShellSession
             });
         }
         finally { OperationLock.Release(); }
-    }
-
-    private DirectShellReceipt PublishDirect(DirectShellPlan plan, Action<string>? log = null)
-    {
-        // preview.2 can commit a category omission on a privacy refusal. Only
-        // Tasks-only requests can be published against the current contract.
-        if (plan.Normal.Categories.Count != 0)
-        {
-            log?.Invoke("Shell Apply skipped: mixed publication requires the next ShellInterop API.");
-            return new(DirectShellOutcome.Skipped);
-        }
-        if (!GeneralShellSetup.MatchesAppId(plan.Normal.AppUserModelId) ||
-            !LinksMatchExecutable(plan.Normal, Environment.ProcessPath))
-            return new(DirectShellOutcome.Skipped);
-
-        var definition = ShellUpdates.WithItemIcons(plan.Normal, plan.Icons,
-            Path.Combine(settings.DirectoryPath, "DirectIconCache"));
-        using var publisher = factory();
-        JumpListApplyResult result;
-        try
-        {
-            RequireGeneralContext();
-            log?.Invoke("Shell Apply started.");
-            result = publisher.ApplyAsync(definition).GetAwaiter().GetResult();
-        }
-        finally
-        {
-            var shutdown = publisher.ShutdownAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
-            if (!shutdown.Completed || shutdown.TimedOut || shutdown.DiscardedPendingRequests != 0 ||
-                publisher.State != JumpListPublisherState.Stopped)
-                throw new ShellRefusedException(ShellRefusal.StateUnknown);
-        }
-        if (IsPending(result))
-            return new(DirectShellOutcome.RemovalPending, Removed: result.RemovedDestinations.ToArray(),
-                ShellPhase: result.FailurePhase.ToString(), BeginListSlots: result.BeginListSlots);
-        if (result.Succeeded && result.ShellState == JumpListShellState.Applied &&
-            result.EffectiveDisplayMode == JumpListDisplayMode.TasksOnly)
-            return new(DirectShellOutcome.Normal, DirectShellProjection.Describe(definition),
-                BeginListSlots: result.BeginListSlots);
-        return new(IsConfirmedUnchanged(result, false) ? DirectShellOutcome.Unchanged : DirectShellOutcome.Unknown,
-            ShellPhase: result.FailurePhase.ToString(), BeginListSlots: result.BeginListSlots);
     }
 
     internal GeneralDeleteConfirmation PrepareDelete()
@@ -429,6 +389,87 @@ internal sealed class ShellSession
                 state.Complete(journal, id, delete, applied: true);
         }
         return result;
+    }
+
+#endif
+
+#if LAUNCHER_DEVELOPMENT_VM
+    internal DirectShellService CreateDirectService(DirectJumpListStore store, string scope, Action<string>? log = null) =>
+        new(store, Path.Combine(directoryPath, "direct-publication.json"), ShellProfile.AppId,
+            Environment.ProcessPath ?? "", scope,
+            plan => PublishDirect(plan, Path.Combine(directoryPath, "DirectIconCache"), CheckDirectVm, log),
+            action => WithDirectVmOperation(action), log, simulated: false);
+
+    private DirectShellOutcome WithDirectVmOperation(Func<DirectShellOutcome> action)
+    {
+        if (!OperationLock.Wait(0)) throw new ShellRefusedException(ShellRefusal.ExistingOperationPending);
+        try
+        {
+            VmGate.Armed = true;
+            CheckDirectVm();
+            return action();
+        }
+        finally
+        {
+            VmGate.Armed = false;
+            OperationLock.Release();
+        }
+    }
+
+    private void CheckDirectVm()
+    {
+        try
+        {
+            gate();
+            if (!Path.IsPathFullyQualified(Environment.ProcessPath ?? "") ||
+                File.ReadAllText(Owner) != ShellProfile.AppId + "|" + Environment.ProcessPath)
+                throw new ShellRefusedException(ShellRefusal.AppIdentityMismatch);
+        }
+        catch (ShellRefusedException) { throw; }
+        catch (Exception) { throw new ShellRefusedException(ShellRefusal.DevelopmentVmNotAuthorized); }
+    }
+#endif
+
+#if LAUNCHER_DEVELOPMENT_VM || (LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST)
+    private DirectShellReceipt PublishDirect(DirectShellPlan plan, string iconDirectory, Action requireContext, Action<string>? log)
+    {
+        // preview.2 can commit a category omission on a privacy refusal. Only
+        // Tasks-only requests can be published against the current contract.
+        if (plan.Normal.Categories.Count != 0)
+        {
+            log?.Invoke("Shell Apply skipped: mixed publication requires the next ShellInterop API.");
+            return new(DirectShellOutcome.Skipped);
+        }
+        if (plan.Normal.AppUserModelId != ShellProfile.AppId ||
+            !LinksMatchExecutable(plan.Normal, Environment.ProcessPath))
+            return new(DirectShellOutcome.Skipped);
+
+        var definition = ShellUpdates.WithItemIcons(plan.Normal, plan.Icons,
+            iconDirectory);
+        using var publisher = factory();
+        JumpListApplyResult result;
+        try
+        {
+            requireContext();
+            log?.Invoke("Shell Apply started.");
+            result = publisher.ApplyAsync(definition).GetAwaiter().GetResult();
+        }
+        finally
+        {
+            var shutdown = publisher.ShutdownAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            if (!shutdown.Completed || shutdown.TimedOut || shutdown.DiscardedPendingRequests != 0 ||
+                publisher.State != JumpListPublisherState.Stopped)
+                throw new ShellRefusedException(ShellRefusal.StateUnknown);
+        }
+        if (IsPending(result))
+            return new(DirectShellOutcome.RemovalPending, Removed: result.RemovedDestinations.ToArray(),
+                ShellPhase: result.FailurePhase.ToString(), BeginListSlots: result.BeginListSlots);
+        if (result.Succeeded && result.ShellState == JumpListShellState.Applied &&
+            result.EffectiveDisplayMode == JumpListDisplayMode.TasksOnly)
+            return new(DirectShellOutcome.Normal, DirectShellProjection.Describe(definition),
+                BeginListSlots: result.BeginListSlots);
+        return new(IsConfirmedUnchanged(result, false) ? DirectShellOutcome.Unchanged : DirectShellOutcome.Unknown,
+            ShellPhase: result.FailurePhase.ToString(), BeginListSlots: result.BeginListSlots);
     }
 
     // ShellInterop reports these phases before mutation or after AbortList succeeds.

@@ -73,7 +73,7 @@ internal sealed class DirectShellService(
                 a?.Name == b?.Name && a!.Items.SequenceEqual(b!.Items)));
     }
 
-    internal DirectShellOutcome Delete(Guid listId, string expectedRevision) => Execute((state, saved) =>
+    internal DirectShellOutcome Delete(Guid listId, string expectedRevision, bool? expectedActive = null) => Execute((state, saved) =>
     {
         if (state.Journal is not null) return DirectShellOutcome.Unknown;
         var lists = saved.Settings.JumpLists;
@@ -81,7 +81,10 @@ internal sealed class DirectShellService(
             return DirectShellOutcome.Rejected;
         int current = lists.IndexOf(lists.FirstOrDefault(list => list.Id == listId)!);
         if (current < 0) return DirectShellOutcome.Rejected;
-        if (state.Success?.ListId == listId)
+        bool active = state.Success?.ListId == listId;
+        if (expectedActive is { } confirmedActive && active != confirmedActive)
+            return DirectShellOutcome.Rejected;
+        if (active)
         {
             var switched = ApplyLocked(state, saved, lists[(current + 1) % lists.Length].Id, false, false);
             if (switched is not (DirectShellOutcome.Normal or DirectShellOutcome.Alternative)) return switched;
