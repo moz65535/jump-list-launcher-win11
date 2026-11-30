@@ -100,11 +100,13 @@ public partial class App : Application
                 new SampleJumpTasks(System.IO.Path.Combine(AppContext.BaseDirectory, "JumpRunAsm.exe"), log.Write,
                     DevTaskTargets.Create(DevTaskTargets.ResolveMode(transportOverride,
                         settings.AppSettings.DevJumpListTransport), Environment.ProcessPath))),
-                store, tasks => { if (shell is not null) shell.Apply(tasks); }, log.Write);
+                store, tasks => { if (shell is not null) shell.Apply(tasks); }, log.Write)
+            { ShellPublicationEnabled = shellEnabled };
 #else
             var jumpLists = new JumpListService(groups,
                 new M2JumpTasksAdapter(new SampleJumpTasks(System.IO.Path.Combine(AppContext.BaseDirectory, "JumpCommand.exe"), log.Write)),
-                store, tasks => { if (shell is not null) shell.Apply(tasks); }, log.Write);
+                store, tasks => { if (shell is not null) shell.Apply(tasks); }, log.Write)
+            { ShellPublicationEnabled = shellEnabled };
 #endif
             var window = new MainWindow(groups, jumpLists);
             MainWindow = window;

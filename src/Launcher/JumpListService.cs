@@ -38,6 +38,7 @@ public sealed class JumpListService
         this.apply = apply;
         this.log = log;
     }
+    internal bool ShellPublicationEnabled { get; init; } = true;
     private bool updating;
     public bool ShellStateKnown { get; private set; }
     // The latest persistence attempt, independent of whether the displayed group changed.
@@ -47,7 +48,8 @@ public sealed class JumpListService
     {
         apply(create(groups.CurrentGroup));
         ShellStateKnown = true;
-        log($"JumpList initialized: group {groups.CurrentGroup}");
+        string stage = ShellPublicationEnabled ? "JumpList initialized" : "JumpList Shell initialization skipped";
+        log($"{stage}: group {groups.CurrentGroup}");
     }
 
     // Separate from NEXT/PREV: failed UI persistence must not commit the draft or touch Shell.
@@ -130,7 +132,8 @@ public sealed class JumpListService
                     groups.SelectGroup(oldGroupId);
                     apply(create(groups.CurrentGroup));
                     ShellStateKnown = true;
-                    log($"JumpList previous group restored: {oldGroup}");
+                    string restoreStage = ShellPublicationEnabled ? "JumpList previous group restored" : "JumpList Shell restore skipped";
+                    log($"{restoreStage}: {oldGroup}");
                 }
                 catch (Exception restore)
                 {
@@ -149,7 +152,8 @@ public sealed class JumpListService
             if (!LastSaveResult.Success)
                 log($"Settings save failed; keeping committed group {nextGroup}: " +
                     string.Join("; ", LastSaveResult.Errors.Select(error => $"{error.Path} [{error.Code}]: {error.Message}")));
-            log($"JumpList committed: group {nextGroup}, elapsed_ms={elapsed.Elapsed.TotalMilliseconds:F3}");
+            string stage = ShellPublicationEnabled ? "JumpList committed" : "JumpList Shell Apply skipped";
+            log($"{stage}: group {nextGroup}, elapsed_ms={elapsed.Elapsed.TotalMilliseconds:F3}");
             return nextGroup;
         }
         finally { updating = false; }

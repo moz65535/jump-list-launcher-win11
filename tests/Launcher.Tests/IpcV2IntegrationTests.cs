@@ -403,7 +403,7 @@ public sealed class IpcV2IntegrationTests
             Assert.True(IsIconic(launched.MainWindowHandle));
             var state = new JsonSettingsStore(data, _ => { }).Load();
             Assert.Equal(expected == 1 ? M2Settings.SecondGroupId : M2Settings.FirstGroupId, state.Settings!.ActiveGroupId);
-            Assert.Single(ReadLog(log).Split('\n'), line => line.Contains("JumpList committed:"));
+            Assert.Single(ReadLog(log).Split('\n'), line => line.Contains("JumpList Shell Apply skipped:"));
             await Close(launched);
             using var restarted = Start(data, false);
             try { await Wait(() => ReadLog(Path.Combine(data, "logs", $"ipc-{restarted.Id}.log")).Contains("IPC v2 ready")); }
@@ -421,7 +421,7 @@ public sealed class IpcV2IntegrationTests
             Assert.All(results, result => Assert.Equal(0, result));
             var log = Directory.GetFiles(Path.Combine(data, "logs"), "ipc-*.log").Single();
             launched = Process.GetProcessById(int.Parse(Path.GetFileNameWithoutExtension(log)[4..]));
-            Assert.Equal(2, ReadLog(log).Split('\n').Count(line => line.Contains("JumpList committed:")));
+            Assert.Equal(2, ReadLog(log).Split('\n').Count(line => line.Contains("JumpList Shell Apply skipped:")));
             Assert.Equal(M2Settings.FirstGroupId, new JsonSettingsStore(data, _ => { }).Load().Settings!.ActiveGroupId);
             Assert.Equal(1, Directory.GetFiles(Path.Combine(data, "logs"), "native-*.log").Sum(file => ReadLog(file).Split('\n').Count(line => line.Contains("LauncherStarted pid="))));
         }
