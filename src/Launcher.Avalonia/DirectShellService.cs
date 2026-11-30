@@ -52,25 +52,27 @@ internal sealed class DirectShellService(
         {
             if (state.Journal is not null) return DirectShellOutcome.Unknown;
             if (result.Status != DirectSettingsStatus.Saved || result.Snapshot?.Revision != saved.Revision ||
-                !previous.Settings.AutoShellSync || !saved.Settings.AutoShellSync ||
+                !saved.Settings.AutoShellSync ||
                 state.Success is null || state.AutoRevision == saved.Revision)
                 return DirectShellOutcome.Skipped;
 
             Guid id = state.Success.ListId;
             var before = previous.Settings.JumpLists.FirstOrDefault(list => list.Id == id);
             var after = saved.Settings.JumpLists.FirstOrDefault(list => list.Id == id);
-            if (before is null || after is null || SameProjection(before, after))
+            if (before is null || after is null || SameProjection(previous, saved, id, state.Excluded))
                 return DirectShellOutcome.Skipped;
             return ApplyLocked(state, saved, id, false, true);
         });
 
-    private static bool SameProjection(OwnedJumpList before, OwnedJumpList after)
+    private bool SameProjection(DirectSettingsSnapshot previous, DirectSettingsSnapshot current, Guid id,
+        IReadOnlySet<string> excluded)
     {
-        var left = before.Categories.Where(category => category.Items.Length > 0);
-        var right = after.Categories.Where(category => category.Items.Length > 0);
-        return before.Tasks.Items.SequenceEqual(after.Tasks.Items) &&
-            left.SequenceEqual(right, EqualityComparer<OwnedCategory>.Create((a, b) =>
-                a?.Name == b?.Name && a!.Items.SequenceEqual(b!.Items)));
+        var before = DirectShellProjection.Describe(
+            DirectShellProjection.Build(previous with { Revision = current.Revision }, id, appId, executable, scope, excluded).Normal);
+        var after = DirectShellProjection.Describe(
+            DirectShellProjection.Build(current, id, appId, executable, scope, excluded).Normal);
+        return before.SequenceEqual(after, EqualityComparer<DirectPublishedBlock>.Create((left, right) =>
+            left?.Category == right?.Category && left!.Entries.SequenceEqual(right!.Entries)));
     }
 
     internal DirectShellOutcome Delete(Guid listId, string expectedRevision, bool? expectedActive = null) => Execute((state, saved) =>

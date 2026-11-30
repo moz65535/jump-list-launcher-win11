@@ -7,7 +7,7 @@ using Avalonia.Threading;
 
 namespace Launcher.AvaloniaApp;
 
-internal sealed class DirectEditorWindow : Window
+internal sealed partial class DirectEditorWindow : Window
 {
     private readonly DirectJumpListStore store;
     private readonly DirectShellService shell;
@@ -21,10 +21,10 @@ internal sealed class DirectEditorWindow : Window
     private readonly Grid panes = new() { ColumnDefinitions = new("240,5,*,5,0.7*") };
     private readonly DockPanel root = new() { Margin = new Thickness(12) };
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromMilliseconds(750) };
-    private readonly Dictionary<Node, TreeViewItem> nodes = [];
+    private readonly Dictionary<DirectEditNode, TreeViewItem> nodes = [];
     private DirectSettingsSnapshot saved;
     private DirectJumpListSettings draft;
-    private Node selection;
+    private DirectEditNode selection;
     private (DirectPublication? LastSuccess, bool RecoveryRequired, DirectShellOutcome LastOutcome) publication;
     private bool rebuilding;
     private bool busy;
@@ -35,8 +35,6 @@ internal sealed class DirectEditorWindow : Window
     private bool stateUnreadable;
     private readonly bool loadFailed;
     private ListBox? itemList;
-
-    private readonly record struct Node(Guid ListId, Guid? CategoryId = null, bool Tasks = false);
 
     internal DirectEditorWindow(DirectJumpListStore store, DirectShellService shell,
         string appId, string scope, bool review)
@@ -92,11 +90,13 @@ internal sealed class DirectEditorWindow : Window
 
         tree.SelectionChanged += (_, _) =>
         {
-            if (rebuilding || tree.SelectedItem is not TreeViewItem { Tag: Node node }) return;
+            if (rebuilding || tree.SelectedItem is not TreeViewItem { Tag: DirectEditNode node }) return;
             selection = node;
+            selectedEntry = null;
             RenderEditor();
             RenderPreview();
         };
+        ConnectEditorKeys();
         refresh.Tick += (_, _) => { if (!busy) RefreshPublication(); };
         Opened += (_, _) => refresh.Start();
         Closed += (_, _) => refresh.Stop();
@@ -203,6 +203,8 @@ internal sealed class DirectEditorWindow : Window
 
     private void RenderTree()
     {
+        bool restoreFocus = tree.IsKeyboardFocusWithin;
+        bool firstRender = nodes.Count == 0;
         var expanded = nodes.Where(pair => pair.Value.IsExpanded).Select(pair => pair.Key).ToHashSet();
         rebuilding = true;
         try
@@ -211,23 +213,26 @@ internal sealed class DirectEditorWindow : Window
             tree.Items.Clear();
             foreach (var list in draft.JumpLists)
             {
-                var key = new Node(list.Id);
+                var key = new DirectEditNode(list.Id);
                 bool last = publication.LastSuccess?.ListId == list.Id;
                 string suffix = last ? "  " + PublicationText(list.Id) : "";
                 var item = TreeItem(key, list.Name + suffix, last);
                 foreach (var category in list.Categories) item.Items.Add(TreeItem(new(list.Id, category.Id), category.Name));
                 item.Items.Add(TreeItem(new(list.Id, Tasks: true), "Tasks"));
-                item.IsExpanded = expanded.Contains(key) || selection.ListId == list.Id;
+                item.IsExpanded = expanded.Contains(key) || ((firstRender || !selection.IsRoot) && selection.ListId == list.Id);
                 tree.Items.Add(item);
             }
             tree.SelectedItem = nodes.GetValueOrDefault(selection);
+            if (restoreFocus && tree.SelectedItem is TreeViewItem active) active.Focus();
         }
         finally { rebuilding = false; }
     }
 
-    private TreeViewItem TreeItem(Node key, string text, bool bold = false)
+    private TreeViewItem TreeItem(DirectEditNode key, string text, bool bold = false)
     {
-        var item = new TreeViewItem { Header = Label(text, bold), Tag = key };
+        var surface = EditSurface(Label(text, bold));
+        ConnectSurface(surface, key, null, treeNode: true);
+        var item = new TreeViewItem { Header = surface, Tag = key };
         nodes.Add(key, item);
         return item;
     }
@@ -264,34 +269,53 @@ internal sealed class DirectEditorWindow : Window
         if (selection.CategoryId is null && !selection.Tasks)
         {
             editor.Children.Add(Label($"カテゴリ {list.Categories.Length}件 / Tasks {list.Tasks.Items.Length}件"));
-            editor.Children.Add(Buttons(Button("名称変更", Rename), Button("JumpListを削除", DeleteList)));
+            var listTransfer = Capture(selection, null)!;
+            var listNode = selection;
+            editor.Children.Add(Buttons(Button("名称変更", Rename),
+                EditButton("JumpListを削除", DeleteList, draft.JumpLists.Length > 1)));
+            editor.Children.Add(Buttons(EditButton("上へ", () => Step(listNode, null, -1), CanStep(listTransfer, -1)),
+                EditButton("下へ", () => Step(listNode, null, 1), CanStep(listTransfer, 1)),
+                Button("貼り付け", () => Paste(listNode))));
             foreach (var category in list.Categories) editor.Children.Add(Label($"{category.Name}  {category.Items.Length}件"));
             return;
         }
 
         editor.Children.Add(Label(selection.Tasks ? "Tasks" : Category!.Name, true));
-        var items = new ListBox
+        var items = new ListBox { MinHeight = 80, Background = Brushes.Transparent };
+        var node = selection;
+        foreach (var entry in Entries)
         {
-            ItemsSource = Entries.Select(entry => entry is OwnedLink link ? link.Name : "区切り線").ToArray(),
-            MinHeight = 80
-        };
-        editor.Children.Add(items);
+            var surface = EditSurface(Label(entry is OwnedLink link ? link.Name : "区切り線"));
+            ConnectSurface(surface, node, entry.Id);
+            items.Items.Add(new ListBoxItem { Content = surface, Tag = entry.Id,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = default });
+        }
+        var background = EditSurface(items);
+        ConnectSurface(background, node, null);
+        editor.Children.Add(background);
         itemList = items;
         var buttons = Buttons(Button("項目を追加", () => EditEntry(-1)),
             Button("編集", () => EditEntry(items.SelectedIndex)),
             Button("削除", () => DeleteEntry(items.SelectedIndex)),
             Button("起動", () => Launch(items.SelectedIndex)));
+        var up = EditButton("上へ", () => Step(node, selectedEntry, -1, requireEntry: true), false);
+        var down = EditButton("下へ", () => Step(node, selectedEntry, 1, requireEntry: true), false);
         items.SelectionChanged += (_, _) =>
         {
             bool selected = items.SelectedIndex >= 0;
+            selectedEntry = items.SelectedItem is ListBoxItem { Tag: Guid id } ? id : null;
             buttons.Children[1].IsEnabled = selected && Entries[items.SelectedIndex] is OwnedLink;
             buttons.Children[2].IsEnabled = selected;
+            up.IsEnabled = items.SelectedIndex > 0;
+            down.IsEnabled = selected && items.SelectedIndex + 1 < items.Items.Count;
             buttons.Children[3].IsEnabled = !review && selected && Entries[items.SelectedIndex] is OwnedLink;
         };
         for (int i = 1; i < 4; i++) buttons.Children[i].IsEnabled = false;
+        items.SelectedItem = items.Items.OfType<ListBoxItem>().FirstOrDefault(row => (Guid?)row.Tag == selectedEntry);
         editor.Children.Add(buttons);
+        editor.Children.Add(Buttons(up, down, Button("貼り付け", () => Paste(node))));
         editor.Children.Add(selection.Tasks
-            ? Buttons(Button("区切り線を追加", () => { SetEntries(Entries.Add(OwnedSeparator.Create())); return Task.CompletedTask; }))
+            ? Buttons(Button("区切り線を追加", AddSeparator))
             : Buttons(Button("カテゴリ名を変更", Rename), Button("カテゴリを削除", DeleteCategory)));
     }
 
@@ -332,8 +356,8 @@ internal sealed class DirectEditorWindow : Window
             }
             foreach (var block in blocks.OrderBy(block => block.Category is null))
             {
-                var node = block.Category is null ? new Node(Current.Id, Tasks: true) :
-                    new Node(Current.Id, Current.Categories.FirstOrDefault(category => category.Name == block.Category)?.Id);
+                var node = block.Category is null ? new DirectEditNode(Current.Id, Tasks: true) :
+                    new DirectEditNode(Current.Id, Current.Categories.FirstOrDefault(category => category.Name == block.Category)?.Id);
                 string title = block.Category is null && publishedView && publication.LastSuccess?.Outcome == DirectShellOutcome.Alternative
                     ? "Tasks（代替構成）" : block.Category ?? "Tasks";
                 preview.Children.Add(publishedView ? Label(title, true) : Button(title, () => SelectFromPreview(node)));
@@ -354,7 +378,7 @@ internal sealed class DirectEditorWindow : Window
         }
     }
 
-    private Task SelectFromPreview(Node node, Guid? itemId = null)
+    private Task SelectFromPreview(DirectEditNode node, Guid? itemId = null)
     {
         tree.SelectedItem = nodes.GetValueOrDefault(node);
         if (itemId is { } id && itemList is { } items)
@@ -390,6 +414,7 @@ internal sealed class DirectEditorWindow : Window
         {
             var updated = edit();
             updated.Validate();
+            if (draft == updated) return Task.CompletedTask;
             draft = updated;
             Message("未保存の編集があります。");
         }
@@ -455,7 +480,7 @@ internal sealed class DirectEditorWindow : Window
 
     private async Task EditEntry(int index)
     {
-        var existing = index < 0 ? null : Entries[index] as OwnedLink;
+        var existing = index < 0 ? null : Entries.ElementAtOrDefault(index) as OwnedLink;
         if (index >= 0 && existing is null) return;
         var item = existing is null ? null : DirectLaunch.From(existing).ToItem(existing.Id);
         if (item is not null) item.Name = existing!.Name;
@@ -467,6 +492,7 @@ internal sealed class DirectEditorWindow : Window
             existing?.ShellParsingName, existing?.AppsFolderAumid);
         if (existing?.ShellParsingName is not null || existing?.AppsFolderAumid is not null)
             link = existing with { Name = dialog.NameValue, CustomIcon = dialog.CustomIconValue };
+        selectedEntry = link.Id;
         SetEntries(index < 0 ? Entries.Add(link) : Entries.SetItem(index, link));
     }
 
@@ -517,6 +543,7 @@ internal sealed class DirectEditorWindow : Window
             return false;
         }
         saved = result.written.Snapshot!;
+        if (clipboard is { Cut: true }) clipboard = null;
         draft = saved.Settings;
         Message(result.synced == DirectShellOutcome.Skipped ? "設定を保存しました。" :
             "設定を保存しました。自動同期 " + OutcomeText(result.synced));
@@ -527,6 +554,7 @@ internal sealed class DirectEditorWindow : Window
     private Task Discard()
     {
         draft = saved.Settings;
+        if (clipboard is { Cut: true }) clipboard = null;
         App.ApplyTheme(draft.Theme);
         Message("未保存の編集を取り消しました。");
         Render();

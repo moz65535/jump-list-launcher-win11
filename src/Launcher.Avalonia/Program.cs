@@ -61,11 +61,11 @@ internal static class Program
 #else
         bool review = false;
 #endif
-        string profile = review ? "JumpListLauncher.Avalonia.APP-30-UI01" : ShellProfile.SettingsDirectory;
+        string profile = review ? "JumpListLauncher.Avalonia.APP-30-EDIT01" : ShellProfile.SettingsDirectory;
         string scope = ShellProfile.DirectScope(profile, sid);
         string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), profile);
         string pipe = PipeName(sid, session);
-        if (review) pipe += ".APP-30-UI01";
+        if (review) pipe += ".APP-30-EDIT01";
         string command = args.Length == 0 || review ? "--activate" : string.Join(' ', args);
         if (command != "--activate" && args is not [DirectShellProjection.RunVerb, _, _, _]
             and not [DirectShellProjection.Previous or DirectShellProjection.Next, _])
@@ -75,7 +75,7 @@ internal static class Program
         }
 
         string instance = ShellProfile.IpcPrefix + ".Instance." + sid + "." + session;
-        if (review) instance += ".APP-30-UI01";
+        if (review) instance += ".APP-30-EDIT01";
         using var mutex = new Mutex(true, @"Local\" + instance, out bool owner);
         var request = Guid.NewGuid();
         if (!owner)

@@ -86,7 +86,7 @@ internal static partial class ShellFolder
                         }
                         else if (ItemLauncher.IsOpticalDriveRoot(path)) requiresShellDrop = true;
                     }
-#if LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL || LAUNCHER_UI_REVIEW
                     else if (IsAppsFolder(source + offsets[0]))
                     {
                         if (items.Length != 1 || BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(offsets[i])) == 0)
@@ -131,14 +131,14 @@ internal static partial class ShellFolder
     {
         if (appsFolderAumid is null) return TryResolve(shellParsingName, out pidl);
         pidl = 0;
-#if LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL || LAUNCHER_UI_REVIEW
         return shellParsingName is null && TryResolveApp(appsFolderAumid, out pidl);
 #else
         return false;
 #endif
     }
 
-#if LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL || LAUNCHER_UI_REVIEW
     private const string AppsFolder = "shell:AppsFolder";
 
     private static bool IsAppsFolder(nint parent)

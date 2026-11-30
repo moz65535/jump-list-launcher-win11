@@ -4,6 +4,7 @@
     <PackageReference Include="ShellInterop.Core" Version="0.2.0-preview.2" />
     <PackageReference Include="ShellInterop.JumpList" Version="0.2.0-preview.2" />
     <Compile Include="..\..\src\Launcher.Avalonia\Settings.cs" Link="Settings.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\DirectEditTransfer.cs" Link="DirectEditTransfer.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectJumpListSettings.cs" Link="DirectJumpListSettings.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectJumpListStore.cs" Link="DirectJumpListStore.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectShellProjection.cs" Link="DirectShellProjection.cs" />
@@ -48,7 +49,7 @@
     <Compile Include="..\..\src\Launcher.Avalonia\ColdCommand.cs" Link="ColdCommand.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(LauncherShellMode)' != 'General'">
-    <Compile Remove="DirectShellChecks.cs" />
+    <Compile Remove="DirectShellChecks.cs;DirectShellChecks.Editing.cs" />
   </ItemGroup>
   <Target Name="RequireShellChecksMode" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(LauncherShellMode)' == 'Disabled'" Text="ShellChecks requires DevelopmentVm or General." />

@@ -54,7 +54,7 @@ public static class LauncherShortcut
     {
         return new PropertyKey { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
     }
-#if LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL || LAUNCHER_UI_REVIEW
     private static string? ReadAppId(IPropertyStore store, out int hr)
     {
         PropertyKey key = AppIdKey();

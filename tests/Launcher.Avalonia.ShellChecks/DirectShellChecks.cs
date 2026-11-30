@@ -1,7 +1,7 @@
 using Launcher.AvaloniaApp;
 using ShellInterop.Core.JumpLists;
 
-internal static class DirectShellChecks
+internal static partial class DirectShellChecks
 {
     internal static void Run()
     {
@@ -108,6 +108,7 @@ internal static class DirectShellChecks
         CheckDirectPipe(service, arguments).GetAwaiter().GetResult();
         CheckFaultsAndRemovals(root, scope, executable, appId, task, categoryItem);
         CheckDeleteConflict(root, scope, executable, appId);
+        CheckEditing(root, scope, executable, appId);
         Console.WriteLine("PASS: DirectShell projection, history, journal, navigation, deletion, simulated logs and dispatch");
     }
 

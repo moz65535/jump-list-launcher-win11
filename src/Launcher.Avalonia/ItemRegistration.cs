@@ -10,7 +10,7 @@ internal static class ItemRegistration
 
     internal static Item FromDroppedPath(string? path, string? shellName)
     {
-#if LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL || LAUNCHER_UI_REVIEW
         return FromDroppedPath(path, shellName, ReadKnownFolderDisplayName);
 #else
         return FromDroppedPath(path, shellName, null);
@@ -46,7 +46,7 @@ internal static class ItemRegistration
         return new Item { Name = name, AppsFolderAumid = appId };
     }
 
-#if LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL || LAUNCHER_UI_REVIEW
     private static readonly Guid DesktopFolderId = new("B4BFCC3A-DB2C-424C-B029-7FE99A87C641");
     private static readonly Guid DownloadsFolderId = new("374DE290-123F-4565-9164-39C4925E467B");
 

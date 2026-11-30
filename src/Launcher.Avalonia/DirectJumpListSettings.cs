@@ -154,6 +154,10 @@ internal sealed record OwnedLink(Guid Id, string Name, string Target, string Arg
 {
     internal static OwnedLink Create(string name, string target) => new(Guid.NewGuid(), name, target);
 
+    internal static OwnedLink FromRegistration(Item item) =>
+        new(Guid.NewGuid(), item.Name, item.Target, item.Arguments, item.WorkingDirectory,
+            item.RunAsAdministrator, item.CustomIcon, item.ShellParsingName, item.AppsFolderAumid);
+
     internal bool HasValidLaunchAttributes()
     {
         if (string.IsNullOrWhiteSpace(Name) || Target is null || Arguments is null || WorkingDirectory is null ||
