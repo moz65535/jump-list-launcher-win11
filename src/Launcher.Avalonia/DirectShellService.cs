@@ -1,0 +1,322 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using ShellInterop.Core.JumpLists;
+
+namespace Launcher.AvaloniaApp;
+
+internal enum DirectShellOutcome
+{
+    Skipped, Deleted, Launched, Rejected, Busy, RemovalPending, PreparationFailed, Unchanged, Unknown, Normal, Alternative, StateSaveFailed
+}
+
+internal sealed record DirectShellReceipt(DirectShellOutcome Outcome, DirectPublishedBlock[]? Effective = null,
+    IReadOnlyList<RemovedDestination>? Removed = null, string? ShellPhase = null, uint? BeginListSlots = null);
+internal sealed record DirectPublication(Guid Operation, Guid ListId, string Revision, DateTimeOffset Time,
+    DirectShellOutcome Outcome, DirectPublishedBlock[] Effective, string[] ExcludedIds, uint? BeginListSlots);
+internal sealed record DirectShellCandidate(Guid Operation, Guid ListId, string Revision,
+    Dictionary<string, DirectLaunch> Launches, DirectPublishedBlock[] Requested, DirectPublishedBlock[] Alternative);
+internal sealed record DirectShellDocument(int Version, string Scope, string AppId,
+    [property: JsonRequired] Dictionary<string, DirectLaunch> Launches,
+    [property: JsonRequired] HashSet<string> Excluded,
+    DirectPublication? Success = null, DirectShellOutcome Last = DirectShellOutcome.Skipped,
+    DirectShellCandidate? Journal = null, string? AutoRevision = null,
+    Dictionary<string, DirectLaunch>? Uncertain = null);
+
+internal sealed class DirectShellService(
+    DirectJumpListStore store, string stateFile, string appId, string executable, string scope,
+    Func<DirectShellPlan, DirectShellReceipt> publish, Func<Func<DirectShellOutcome>, DirectShellOutcome> gate,
+    Action<string>? log = null, bool simulated = true)
+{
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        AllowDuplicateProperties = false,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
+
+    internal DirectShellOutcome Apply(Guid listId, bool recover = false) =>
+        Execute((state, saved) => ApplyLocked(state, saved, listId, recover, false), $"list={listId:N}");
+
+    internal DirectShellOutcome Navigate(bool next) => Execute((state, saved) =>
+    {
+        if (state.Journal is not null) return DirectShellOutcome.Unknown;
+        var lists = saved.Settings.JumpLists;
+        if (lists.Length == 1 || state.Success is null) return DirectShellOutcome.Skipped;
+        int current = lists.IndexOf(lists.FirstOrDefault(list => list.Id == state.Success.ListId)!);
+        if (current < 0) return DirectShellOutcome.Rejected;
+        int target = (current + (next ? 1 : lists.Length - 1)) % lists.Length;
+        return ApplyLocked(state, saved, lists[target].Id, false, false);
+    });
+
+    internal DirectShellOutcome AfterSave(DirectSettingsSnapshot previous, DirectSettingsResult result) =>
+        Execute((state, saved) =>
+        {
+            if (state.Journal is not null) return DirectShellOutcome.Unknown;
+            if (result.Status != DirectSettingsStatus.Saved || result.Snapshot?.Revision != saved.Revision ||
+                !previous.Settings.AutoShellSync || !saved.Settings.AutoShellSync ||
+                state.Success is null || state.AutoRevision == saved.Revision)
+                return DirectShellOutcome.Skipped;
+
+            Guid id = state.Success.ListId;
+            var before = previous.Settings.JumpLists.FirstOrDefault(list => list.Id == id);
+            var after = saved.Settings.JumpLists.FirstOrDefault(list => list.Id == id);
+            if (before is null || after is null || SameProjection(before, after))
+                return DirectShellOutcome.Skipped;
+            return ApplyLocked(state, saved, id, false, true);
+        });
+
+    private static bool SameProjection(OwnedJumpList before, OwnedJumpList after)
+    {
+        var left = before.Categories.Where(category => category.Items.Length > 0);
+        var right = after.Categories.Where(category => category.Items.Length > 0);
+        return before.Tasks.Items.SequenceEqual(after.Tasks.Items) &&
+            left.SequenceEqual(right, EqualityComparer<OwnedCategory>.Create((a, b) =>
+                a?.Name == b?.Name && a!.Items.SequenceEqual(b!.Items)));
+    }
+
+    internal DirectShellOutcome Delete(Guid listId, string expectedRevision) => Execute((state, saved) =>
+    {
+        if (state.Journal is not null) return DirectShellOutcome.Unknown;
+        var lists = saved.Settings.JumpLists;
+        if (lists.Length <= 1 || saved.Revision != expectedRevision)
+            return DirectShellOutcome.Rejected;
+        int current = lists.IndexOf(lists.FirstOrDefault(list => list.Id == listId)!);
+        if (current < 0) return DirectShellOutcome.Rejected;
+        if (state.Success?.ListId == listId)
+        {
+            var switched = ApplyLocked(state, saved, lists[(current + 1) % lists.Length].Id, false, false);
+            if (switched is not (DirectShellOutcome.Normal or DirectShellOutcome.Alternative)) return switched;
+        }
+        return store.Save(saved.Settings.RemoveAfterShellEligibilityConfirmed(listId), expectedRevision).Status
+            == DirectSettingsStatus.Saved ? DirectShellOutcome.Deleted : DirectShellOutcome.StateSaveFailed;
+    });
+
+    internal (DirectPublication? LastSuccess, bool RecoveryRequired, DirectShellOutcome LastOutcome) ReadStatus()
+    {
+        var state = Read();
+        return (state.Success, state.Journal is not null, state.Last);
+    }
+
+    internal Item? Resolve(string arguments)
+    {
+        if (!TryReadLink(arguments, out Guid id)) return null;
+        try
+        {
+            var state = Read();
+            return state.Launches.TryGetValue(arguments, out var launch) &&
+                arguments.EndsWith(launch.Token(), StringComparison.Ordinal) ? launch.ToItem(id) : null;
+        }
+        catch (Exception ex) when (IsStorageFailure(ex)) { return null; }
+    }
+
+    internal bool Accepts(string arguments) => arguments == "--activate" ||
+        arguments == $"{DirectShellProjection.Previous} {scope}" ||
+        arguments == $"{DirectShellProjection.Next} {scope}" || TryReadLink(arguments, out _);
+
+    internal DirectShellOutcome Dispatch(string arguments, Action<Item> start)
+    {
+        if (arguments == $"{DirectShellProjection.Previous} {scope}") return Navigate(false);
+        if (arguments == $"{DirectShellProjection.Next} {scope}") return Navigate(true);
+        if (Resolve(arguments) is not { } item) return DirectShellOutcome.Rejected;
+        start(item);
+        return DirectShellOutcome.Launched;
+    }
+
+    private bool TryReadLink(string arguments, out Guid id)
+    {
+        id = default;
+        string[] parts = arguments.Split(' ');
+        return parts is [DirectShellProjection.RunVerb, var linkScope, var key, var token] &&
+            linkScope == scope && Guid.TryParseExact(key, "N", out id) && id != Guid.Empty &&
+            token.Length == 64 && token.All(Uri.IsHexDigit);
+    }
+
+    private DirectShellOutcome Execute(Func<DirectShellDocument, DirectSettingsSnapshot, DirectShellOutcome> action,
+        string context = "")
+    {
+        Log($"requested {context}");
+        try
+        {
+            var outcome = gate(() =>
+            {
+                var state = Read();
+                var saved = store.Load();
+                return saved.Status == DirectSettingsStatus.Loaded
+                    ? action(state, saved.Snapshot!) : DirectShellOutcome.Rejected;
+            });
+            Log($"request completed result={outcome}");
+            return outcome;
+        }
+        catch (ShellRefusedException)
+        {
+            Log("gate refused");
+            return DirectShellOutcome.Busy;
+        }
+        catch (Exception ex) when (IsStorageFailure(ex))
+        {
+            Log("state unavailable");
+            return DirectShellOutcome.PreparationFailed;
+        }
+    }
+
+    private DirectShellOutcome ApplyLocked(DirectShellDocument state, DirectSettingsSnapshot saved,
+        Guid listId, bool recover, bool auto, bool retryRemovals = true)
+    {
+        if (state.Journal is not null && !recover) return DirectShellOutcome.Unknown;
+        var operation = Guid.NewGuid();
+        string context = $"operation={operation:N} list={listId:N} revision={saved.Revision}";
+        DirectShellPlan plan;
+        try
+        {
+            var history = state.Launches.Keys.Concat(state.Journal?.Launches.Keys.AsEnumerable() ?? [])
+                .Concat(state.Uncertain?.Keys.AsEnumerable() ?? [])
+                .Distinct(StringComparer.Ordinal);
+            plan = DirectShellProjection.Build(saved, listId, appId, executable, scope, state.Excluded, history);
+            var errors = JumpListValidator.Validate(plan.Normal);
+            if (errors.Count > 0)
+            {
+                Log($"validation rejected {context} code={errors[0].Code}");
+                return DirectShellOutcome.Rejected;
+            }
+        }
+        catch (InvalidDataException)
+        {
+            Log($"validation rejected {context}");
+            return DirectShellOutcome.Rejected;
+        }
+
+        var retained = new Dictionary<string, DirectLaunch>(plan.Launches, StringComparer.Ordinal);
+        if (state.Journal is { } pending)
+            foreach (var link in pending.Launches) retained.TryAdd(link.Key, link.Value);
+
+        var prepared = state with
+        {
+            Journal = new(operation, listId, plan.Revision, retained,
+                DirectShellProjection.Describe(plan.Normal), DirectShellProjection.Describe(plan.Alternative)),
+            AutoRevision = auto ? plan.Revision : state.AutoRevision,
+            Last = DirectShellOutcome.Unknown
+        };
+        try { Write(prepared); }
+        catch (Exception ex) when (IsStorageFailure(ex))
+        {
+            Log($"journal save failed {context}");
+            return DirectShellOutcome.PreparationFailed;
+        }
+
+        Log($"{(simulated ? "simulated" : "real")} publisher invoked {context}");
+        DirectShellReceipt receipt;
+        try { receipt = publish(plan); }
+        catch (Exception)
+        {
+            Log($"publisher result unknown {context}");
+            return DirectShellOutcome.Unknown;
+        }
+
+        var outcome = receipt.Outcome;
+        if (outcome is DirectShellOutcome.Normal or DirectShellOutcome.Alternative)
+        {
+            var expected = outcome == DirectShellOutcome.Normal ? prepared.Journal!.Requested : prepared.Journal!.Alternative;
+            if (receipt.Effective is not { } effective || effective.Length != expected.Length ||
+                !effective.Zip(expected).All(pair => pair.First.Category == pair.Second.Category &&
+                    pair.First.Entries.Select(entry => entry?.Arguments)
+                        .SequenceEqual(pair.Second.Entries.Select(entry => entry?.Arguments))))
+                return DirectShellOutcome.Unknown;
+
+            var preserved = new Dictionary<string, DirectLaunch>(state.Launches, StringComparer.Ordinal);
+            foreach (var argument in effective.SelectMany(block => block.Entries).Select(entry => entry?.Arguments))
+                if (argument is not null && plan.Launches.TryGetValue(argument, out var link)) preserved[argument] = link;
+            // Preserve possible aliases for matching, without treating an
+            // unresolved publication as authorization to launch its links.
+            var uncertain = state.Uncertain ?? new(StringComparer.Ordinal);
+            if (state.Journal is { } prior)
+                foreach (var link in prior.Launches)
+                    if (!preserved.ContainsKey(link.Key)) uncertain.TryAdd(link.Key, link.Value);
+            prepared = prepared with
+            {
+                Success = new(operation, listId, plan.Revision, DateTimeOffset.UtcNow, outcome, effective, [.. prepared.Excluded], receipt.BeginListSlots),
+                Launches = preserved,
+                Uncertain = uncertain,
+                Journal = null
+            };
+        }
+        else if (outcome == DirectShellOutcome.RemovalPending)
+        {
+            var removals = receipt.Removed?.Where(item => !item.AlreadyExcluded).ToArray();
+            if (removals is not { Length: > 0 } || removals.Any(item => item.Kind != RemovedDestinationKind.Matched ||
+                item.Confidence != MatchConfidence.Exact || item.Key is null || !plan.RemovalIds.ContainsKey(item.Key)))
+                return DirectShellOutcome.Unknown;
+            prepared = prepared with
+            {
+                Journal = state.Journal,
+                Excluded = [.. state.Excluded, .. removals.Select(item => plan.RemovalIds[item.Key!])]
+            };
+        }
+        else if (outcome == DirectShellOutcome.Unchanged || outcome == DirectShellOutcome.Skipped)
+        {
+            prepared = prepared with { Journal = state.Journal };
+        }
+        else
+        {
+            outcome = DirectShellOutcome.Unknown;
+        }
+
+        Log($"{(simulated ? "simulated" : "real")} publisher result={outcome} {context} phase={receipt.ShellPhase} slots={receipt.BeginListSlots}");
+        try { Write(prepared with { Last = outcome }); }
+        catch (Exception ex) when (IsStorageFailure(ex))
+        {
+            Log($"result persistence failed {context}");
+            return DirectShellOutcome.StateSaveFailed;
+        }
+        if (outcome == DirectShellOutcome.RemovalPending && retryRemovals)
+            return ApplyLocked(prepared, saved, listId, recover, auto, retryRemovals: false);
+        return outcome;
+    }
+
+    private DirectShellDocument Read()
+    {
+        try
+        {
+            if ((File.GetAttributes(stateFile) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Unexpected state file link.");
+            using var input = new FileStream(stateFile, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var state = JsonSerializer.Deserialize<DirectShellDocument>(input, Json);
+            if (state is not { Version: 1 } || state.Scope != scope || state.AppId != appId ||
+                state.Launches is null || state.Excluded is null || !Enum.IsDefined(state.Last) ||
+                state.Launches.Keys.Any(key => !TryReadLink(key, out _)) ||
+                state.Uncertain?.Keys.Any(key => !TryReadLink(key, out _)) == true ||
+                state.Journal is { } pending && (pending.Operation == Guid.Empty || pending.Launches is null ||
+                    pending.Launches.Keys.Any(key => !TryReadLink(key, out _))))
+                throw new InvalidDataException("発行状態ファイルが不正です。");
+            return state;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new(1, scope, appId, new(StringComparer.Ordinal), new(StringComparer.Ordinal));
+        }
+    }
+
+    private void Write(DirectShellDocument state)
+    {
+        var directory = Path.GetDirectoryName(stateFile)!;
+        Directory.CreateDirectory(directory);
+        string temp = Path.Combine(directory, $".direct-shell-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(output, state, Json);
+                output.Flush(flushToDisk: true);
+            }
+            File.Move(temp, stateFile, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    private static bool IsStorageFailure(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException;
+
+    private void Log(string message)
+    {
+        try { log?.Invoke(message); }
+        catch (Exception ex) when (IsStorageFailure(ex)) { }
+    }
+}

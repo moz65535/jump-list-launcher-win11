@@ -3,6 +3,12 @@ using Launcher.AvaloniaApp;
 using ShellInterop.Core.JumpLists;
 using System.Text.Json;
 
+if (args is ["--direct-shell-checks"])
+{
+    DirectShellChecks.Run();
+    return;
+}
+
 if (args is ["--direct-jumplist-checks"])
 {
     var isolated = Directory.CreateTempSubdirectory("jll-model01-check-");
