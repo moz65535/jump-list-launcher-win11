@@ -3,6 +3,14 @@ using Launcher.AvaloniaApp;
 using ShellInterop.Core.JumpLists;
 using System.Text.Json;
 
+if (args is ["--direct-jumplist-checks"])
+{
+    var isolated = Directory.CreateTempSubdirectory("jll-model01-check-");
+    try { await DirectJumpListChecks.Run(isolated.FullName); }
+    finally { isolated.Delete(recursive: true); }
+    return;
+}
+
 if (args is ["--admin-item-checks"])
 {
     AdminItemChecks.Run();
