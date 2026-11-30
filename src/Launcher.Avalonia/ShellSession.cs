@@ -295,7 +295,7 @@ internal sealed class ShellSession
         var directory = settings.DirectoryPath;
         return new DirectShellService(new(Path.Combine(directory, DirectJumpListStore.FileName)),
             Path.Combine(directory, "shell", "direct-publication.json"), ShellProfile.AppId,
-            Environment.ProcessPath ?? "", scope, plan => PublishDirect(plan, Path.Combine(directory, "DirectIconCache"), RequireGeneralContext, log),
+            Environment.ProcessPath ?? "", scope, (plan, record, cancellation) => PublishDirect(plan, record, cancellation, Path.Combine(directory, "DirectIconCache"), RequireGeneralContext, log),
             WithDirectOperation,
             log, simulated: false);
     }
@@ -397,7 +397,7 @@ internal sealed class ShellSession
     internal DirectShellService CreateDirectService(DirectJumpListStore store, string scope, Action<string>? log = null) =>
         new(store, Path.Combine(directoryPath, "direct-publication.json"), ShellProfile.AppId,
             Environment.ProcessPath ?? "", scope,
-            plan => PublishDirect(plan, Path.Combine(directoryPath, "DirectIconCache"), CheckDirectVm, log),
+            (plan, record, cancellation) => PublishDirect(plan, record, cancellation, Path.Combine(directoryPath, "DirectIconCache"), CheckDirectVm, log),
             action => WithDirectVmOperation(action), log, simulated: false);
 
     private DirectShellOutcome WithDirectVmOperation(Func<DirectShellOutcome> action)
@@ -431,28 +431,26 @@ internal sealed class ShellSession
 #endif
 
 #if LAUNCHER_DEVELOPMENT_VM || (LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST)
-    private DirectShellReceipt PublishDirect(DirectShellPlan plan, string iconDirectory, Action requireContext, Action<string>? log)
+    private DirectShellReceipt PublishDirect(DirectShellPlan plan, Action<DirectShellPlan> recordCandidate,
+        CancellationToken cancellation, string iconDirectory, Action requireContext, Action<string>? log)
     {
-        // preview.2 can commit a category omission on a privacy refusal. Only
-        // Tasks-only requests can be published against the current contract.
-        if (plan.Normal.Categories.Count != 0)
-        {
-            log?.Invoke("Shell Apply skipped: mixed publication requires the next ShellInterop API.");
-            return new(DirectShellOutcome.Skipped);
-        }
         if (plan.Normal.AppUserModelId != ShellProfile.AppId ||
             !LinksMatchExecutable(plan.Normal, Environment.ProcessPath))
             return new(DirectShellOutcome.Skipped);
 
-        var definition = ShellUpdates.WithItemIcons(plan.Normal, plan.Icons,
-            iconDirectory);
+        var definition = ShellUpdates.WithItemIcons(plan.Normal, plan.Icons, iconDirectory);
+        var decorated = plan with
+        {
+            Normal = definition,
+            Alternative = JumpListDefinition.FromEntries(definition.AppUserModelId, definition.PrivacyFallbackEntries!)
+        };
+        requireContext();
+        if (cancellation.IsCancellationRequested) return new(DirectShellOutcome.Unchanged);
         using var publisher = factory();
-        JumpListApplyResult result;
         try
         {
-            requireContext();
             log?.Invoke("Shell Apply started.");
-            result = publisher.ApplyAsync(definition).GetAwaiter().GetResult();
+            return ApplyDirect(publisher, decorated, recordCandidate, cancellation, log);
         }
         finally
         {
@@ -461,15 +459,57 @@ internal sealed class ShellSession
                 publisher.State != JumpListPublisherState.Stopped)
                 throw new ShellRefusedException(ShellRefusal.StateUnknown);
         }
-        if (IsPending(result))
+    }
+
+    internal static DirectShellReceipt ApplyDirect(IJumpListPublisher publisher, DirectShellPlan candidate,
+        Action<DirectShellPlan> recordCandidate, CancellationToken cancellation, Action<string>? log = null)
+    {
+        var excluded = candidate.Normal.RemovedDestinationTracking!.ExcludedDestinationKeys.ToHashSet(StringComparer.Ordinal);
+        DirectShellPlan? adopted = null;
+        var result = publisher.ApplyPlannedAsync(candidate.Normal, context =>
+        {
+            // A new removal stops the library before this callback. The candidate
+            // already represents the persisted exclusions for this revision.
+            if (cancellation.IsCancellationRequested || !excluded.SetEquals(context.ExcludedDestinationKeys) ||
+                context.RemovedDestinations.Any(item => item.Kind == RemovedDestinationKind.Matched && !item.AlreadyExcluded))
+                return null;
+            recordCandidate(candidate);
+            log?.Invoke($"Direct Shell plan recorded phase={context.Phase} slots={context.BeginListSlots}");
+            adopted = candidate;
+            return candidate.Normal;
+        }, cancellation).GetAwaiter().GetResult();
+
+        var phase = result.FailurePhase.ToString();
+        var slots = result.BeginListSlots;
+        if (result.Status == JumpListApplyStatus.Success)
+        {
+            if (result.ShellState != JumpListShellState.Applied || result.CommittedTasks is not { } tasks || adopted is null)
+                return new(DirectShellOutcome.Unknown, ShellPhase: phase, BeginListSlots: slots);
+
+            var definition = result.EffectiveDisplayMode switch
+            {
+                JumpListDisplayMode.TasksFallback when adopted.Normal.Categories.Count > 0 => adopted.Alternative,
+                JumpListDisplayMode.TasksOnly when adopted.Normal.Categories.Count == 0 => adopted.Normal,
+                JumpListDisplayMode.CategoryAndTasks when adopted.Normal.Categories.Count > 0 => adopted.Normal,
+                _ => null
+            };
+            if (definition is null || tasks.Count != definition.Entries.Count ||
+                !tasks.Zip(definition.Entries).All(pair => pair.Second is { } expected &&
+                    pair.First.IsSeparator == expected.IsSeparator && pair.First.Key == expected.Key &&
+                    pair.First.Task == expected.Task))
+                return new(DirectShellOutcome.Unknown, ShellPhase: phase, BeginListSlots: slots);
+
+            var outcome = result.EffectiveDisplayMode == JumpListDisplayMode.TasksFallback
+                ? DirectShellOutcome.Alternative : DirectShellOutcome.Normal;
+            return new(outcome, DirectShellProjection.Describe(definition, tasks), ShellPhase: phase, BeginListSlots: slots);
+        }
+        if (result.CommittedTasks is not null)
+            return new(DirectShellOutcome.Unknown, ShellPhase: phase, BeginListSlots: slots);
+        if (IsPending(result) && result.FailurePhase == JumpListFailurePhase.None)
             return new(DirectShellOutcome.RemovalPending, Removed: result.RemovedDestinations.ToArray(),
-                ShellPhase: result.FailurePhase.ToString(), BeginListSlots: result.BeginListSlots);
-        if (result.Succeeded && result.ShellState == JumpListShellState.Applied &&
-            result.EffectiveDisplayMode == JumpListDisplayMode.TasksOnly)
-            return new(DirectShellOutcome.Normal, DirectShellProjection.Describe(definition),
-                BeginListSlots: result.BeginListSlots);
+                ShellPhase: phase, BeginListSlots: slots);
         return new(IsConfirmedUnchanged(result, false) ? DirectShellOutcome.Unchanged : DirectShellOutcome.Unknown,
-            ShellPhase: result.FailurePhase.ToString(), BeginListSlots: result.BeginListSlots);
+            ShellPhase: phase, BeginListSlots: slots);
     }
 
     // ShellInterop reports these phases before mutation or after AbortList succeeds.
@@ -557,7 +597,9 @@ internal sealed class ShellSession
 #if LAUNCHER_DEVELOPMENT_VM || LAUNCHER_GENERAL
     private static bool LinksMatchExecutable(JumpListDefinition definition, string? executable)
     {
-        var links = definition.Tasks.Concat(definition.Categories.SelectMany(category =>
+        var links = definition.Tasks
+            .Concat(definition.PrivacyFallbackEntries?.Select(entry => entry?.Task).OfType<JumpTaskDefinition>() ?? [])
+            .Concat(definition.Categories.SelectMany(category =>
             category!.Destinations.Select(destination => destination.Link)
                 .Concat(category.TasksFallback?.Select(entry => entry?.Task).OfType<JumpTaskDefinition>() ?? [])));
         return links.All(link => string.Equals(link!.ApplicationPath, executable, StringComparison.OrdinalIgnoreCase));

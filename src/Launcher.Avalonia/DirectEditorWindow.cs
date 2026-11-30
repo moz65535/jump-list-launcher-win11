@@ -99,7 +99,11 @@ internal sealed partial class DirectEditorWindow : Window
         ConnectEditorKeys();
         refresh.Tick += (_, _) => { if (!busy) RefreshPublication(); };
         Opened += (_, _) => refresh.Start();
-        Closed += (_, _) => refresh.Stop();
+        Closed += (_, _) =>
+        {
+            shell.StopPublishing();
+            refresh.Stop();
+        };
         Closing += async (_, e) =>
         {
             if (allowClose) return;
@@ -332,6 +336,9 @@ internal sealed partial class DirectEditorWindow : Window
             Button("反映済み", () => SelectPreview(true))));
         preview.Children.Add(Label(publishedView ? "反映済みの構成" : "編集中の構成", true));
         preview.Children.Add(Label(PublicationText(selection.ListId)));
+        if (!publication.RecoveryRequired &&
+            publication.LastOutcome is DirectShellOutcome.RemovalPending or DirectShellOutcome.RemovalUnverified)
+            preview.Children.Add(Label(OutcomeText(publication.LastOutcome)));
         if (publishedView && publication.LastSuccess is { } last)
         {
             string name = saved.Settings.JumpLists.FirstOrDefault(list => list.Id == last.ListId)?.Name ?? last.ListId.ToString();
@@ -350,8 +357,6 @@ internal sealed partial class DirectEditorWindow : Window
             else
             {
                 var plan = Plan(draft, selection.ListId);
-                if (plan.Normal.Categories.Count > 0)
-                    preview.Children.Add(Label("カスタムカテゴリを含むため、現行ShellInteropでは発行を保留します。"));
                 blocks = DirectShellProjection.Describe(plan.Normal);
             }
             foreach (var block in blocks.OrderBy(block => block.Category is null))
@@ -594,11 +599,6 @@ internal sealed partial class DirectEditorWindow : Window
         if (savedTarget != Current && !await ResolveDraft(synchronize: false)) return;
         if (!saved.Settings.JumpLists.Any(list => list.Id == target)) return;
         if (saved.Revision is null && !await Save(synchronize: false)) return;
-        if (Plan(saved.Settings, target).Normal.Categories.Count > 0)
-        {
-            Message("現行ShellInteropではカスタムカテゴリを含む構成を発行できません。設定は保存済みです。");
-            return;
-        }
         bool recover = publication.RecoveryRequired;
         if (recover && !await EditDialog.Confirm(this, "Shell状態が不明です。選択した構成を明示的に再反映しますか？")) return;
         Message(OutcomeText(await Run(() => shell.Apply(target, recover))));
@@ -666,8 +666,10 @@ internal sealed partial class DirectEditorWindow : Window
         DirectShellOutcome.Alternative => "Tasks代替で反映済み。",
         DirectShellOutcome.Deleted => "JumpListを削除しました。",
         DirectShellOutcome.Unknown => "Shell状態不明。明示再反映による復旧が必要です。",
-        DirectShellOutcome.StateSaveFailed => "状態の保存に失敗しました。現在の使用中表示を確認してください。",
-        DirectShellOutcome.Skipped => "発行は保留されました。構成・使用中状態・現行ライブラリの制限を確認してください。",
+        DirectShellOutcome.StateSaveFailed => "発行状態または除外情報の保存に失敗しました。診断で復旧の要否を確認してください。",
+        DirectShellOutcome.Skipped => "発行は保留されました。構成と使用中状態を確認してください。",
+        DirectShellOutcome.RemovalPending => "削除済み項目の除外を保存しました。発行は未完了です。明示反映で再操作できます。",
+        DirectShellOutcome.RemovalUnverified => "削除済み項目の照合結果を確認できず、発行を中止しました。診断を確認してください。",
         DirectShellOutcome.Unchanged or DirectShellOutcome.PreparationFailed => "発行に失敗しました。以前の反映履歴を保持しています。",
         _ => $"処理できませんでした。 {result}"
     };

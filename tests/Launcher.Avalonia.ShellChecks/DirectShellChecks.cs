@@ -50,7 +50,7 @@ internal static partial class DirectShellChecks
         int calls = 0;
         DirectShellOutcome next = DirectShellOutcome.Normal;
         DirectShellService Service(string file, string scopeOverride) => new(store, file,
-            appId, executable, scopeOverride, candidate =>
+            appId, executable, scopeOverride, (candidate, _, _) =>
             {
                 calls++;
                 var definition = next == DirectShellOutcome.Alternative ? candidate.Alternative : candidate.Normal;
@@ -107,7 +107,9 @@ internal static partial class DirectShellChecks
         Require(dispatcher.Accept(Guid.NewGuid(), arguments) is null, "shutdown rejects new request");
         CheckDirectPipe(service, arguments).GetAwaiter().GetResult();
         CheckFaultsAndRemovals(root, scope, executable, appId, task, categoryItem);
+        CheckPlannedPublication(root, scope, executable, appId);
         CheckDeleteConflict(root, scope, executable, appId);
+        CheckPendingDelete(root, scope, executable, appId);
         CheckEditing(root, scope, executable, appId);
         Console.WriteLine("PASS: DirectShell projection, history, journal, navigation, deletion, simulated logs and dispatch");
     }
@@ -152,7 +154,7 @@ internal static partial class DirectShellChecks
         FileStream? locked = null;
         int calls = 0;
         DirectShellService NewService(Func<DirectShellPlan, DirectShellReceipt> publisher) =>
-            new(store, statePath, appId, executable, scope, publisher, action => action());
+            new(store, statePath, appId, executable, scope, (plan, _, _) => publisher(plan), action => action());
         DirectShellReceipt Normal(DirectShellPlan plan) => new(DirectShellOutcome.Normal,
             DirectShellProjection.Describe(plan.Normal));
         var service = NewService(plan =>
@@ -194,6 +196,212 @@ internal static partial class DirectShellChecks
         Require(reopened.ReadStatus().LastSuccess?.Revision == edit.Snapshot?.Revision, "actual revision recorded");
     }
 
+    private static void CheckPlannedPublication(string root, string scope, string executable, string appId)
+    {
+        var firstItem = OwnedLink.Create("First destination", executable) with { Arguments = "first" };
+        var secondItem = OwnedLink.Create("Second destination", executable) with { Arguments = "second" };
+        var sibling = OwnedLink.Create("Sibling destination", executable) with { Arguments = "sibling" };
+        var list = OwnedJumpList.Create("Mixed") with
+        {
+            Categories =
+            [
+                OwnedCategory.Create("First") with { Items = [firstItem] },
+                OwnedCategory.Create("Second") with { Items = [secondItem, sibling] }
+            ]
+        };
+        var replacement = OwnedJumpList.Create("Replacement");
+
+        foreach (var scenario in new[]
+        {
+            "normal", "first-denial", "later-denial", "pending-normal", "pending-fallback", "second-pending",
+            "save-failure", "journal-failure", "revision-conflict", "cancelled", "abort-failed", "commit-failed",
+            "unknown", "unmatched", "no-progress", "null-committed", "empty-committed", "wrong-committed"
+        })
+        {
+            var store = new DirectJumpListStore(Path.Combine(root, $"{scenario}-settings.json"));
+            var saved = store.Save(new([list, replacement]), null).Snapshot!;
+            var first = DirectShellProjection.Build(saved, list.Id, appId, executable, scope, new HashSet<string>());
+            var categoryKeys = first.Normal.Categories.SelectMany(category => category!.Destinations)
+                .Select(item => item.Key).ToArray();
+            string file = Path.Combine(root, $"{scenario}-state.json");
+            int applies = 0, planners = 0, commits = 0, gates = 0;
+            Guid? operation = null;
+            FileStream? locked = null;
+            DirectShellService? service = null;
+            DirectShellDocument State() => System.Text.Json.JsonSerializer.Deserialize<DirectShellDocument>(
+                File.ReadAllText(file))!;
+            JumpListApplyResult Pending(string key) => new()
+            {
+                Status = JumpListApplyStatus.RemovedDestinationsPending,
+                ShellState = JumpListShellState.Unchanged,
+                RemovedDestinations =
+                [
+                    new(key, RemovedDestinationKind.Matched, MatchConfidence.Exact, false, null, null),
+                    new(null, RemovedDestinationKind.ForeignItem, default, false, null, null)
+                ]
+            };
+            service = new(store, file, appId, executable, scope, (plan, record, cancellation) =>
+            {
+                using var fake = new PlannedPublisher((definition, planner) =>
+                {
+                    applies++;
+                    var state = State();
+                    var journal = state.Journal!;
+                    operation ??= journal.Operation;
+                    Require(journal.Operation == operation && journal.Revision == saved.Revision && gates == 1,
+                        $"{scenario}: same operation, saved revision, and gate");
+                    Require(definition.PrivacyFallbackEntries is not null &&
+                        definition.Categories.All(category => category!.TasksFallback is null), $"{scenario}: full fallback only");
+                    if (applies == 2)
+                        Require(state.Excluded.Contains(firstItem.Id.ToString("N")) &&
+                            definition.RemovedDestinationTracking!.ExcludedDestinationKeys.Contains(categoryKeys[0]) &&
+                            definition.Categories.Count == 1 &&
+                            definition.PrivacyFallbackEntries!.All(entry => entry?.Key != categoryKeys[0]),
+                            $"{scenario}: removal and new candidate persisted before Apply");
+                    JumpListDefinition? Plan(JumpListPlanPhase phase, uint slots)
+                    {
+                        planners++;
+                        return planner(new()
+                        {
+                            Phase = phase, BeginListSlots = slots,
+                            ExcludedDestinationKeys = definition.RemovedDestinationTracking!.ExcludedDestinationKeys.ToArray()
+                        });
+                    }
+                    if (scenario == "pending-normal" && applies == 1)
+                        return Pending(categoryKeys[0]); // Before the initial planner.
+                    var accepted = Plan(JumpListPlanPhase.Initial, 1)!;
+                    Require(accepted.Entries.Count == 3 && accepted.Entries.All(entry => entry?.IsSeparator == false),
+                        $"{scenario}: no leading separator or category spillover");
+                    if (scenario == "journal-failure")
+                    {
+                        locked = new(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        try
+                        {
+                            _ = Plan(JumpListPlanPhase.PrivacyFallbackRetry, 2);
+                            throw new InvalidOperationException("planner did not stop on journal failure");
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            locked.Dispose();
+                            locked = null;
+                            return new()
+                            {
+                                Status = JumpListApplyStatus.PlanFailed, ShellState = JumpListShellState.Unchanged,
+                                Error = new(JumpListFailurePhase.PlanGeneration, null, "fixture")
+                            };
+                        }
+                    }
+                    if (applies == 1)
+                    {
+                        if (scenario == "save-failure")
+                            locked = new(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        if (scenario == "revision-conflict")
+                            Require(store.Save(saved.Settings.RenameJumpList(list.Id, "New revision"), saved.Revision).Status ==
+                                DirectSettingsStatus.Saved, "competing edit persisted");
+                        if (scenario == "cancelled")
+                            service!.StopPublishing();
+                        if (scenario is "pending-normal" or "pending-fallback" or "second-pending" or "save-failure" or
+                            "revision-conflict" or "cancelled" or "no-progress")
+                            return Pending(categoryKeys[0]);
+                        if (scenario == "unmatched") return Pending("unrecognised-key");
+                        if (scenario is "abort-failed" or "commit-failed" or "unknown")
+                            return new()
+                            {
+                                Status = scenario == "abort-failed" ? JumpListApplyStatus.AbortFailed :
+                                    scenario == "commit-failed" ? JumpListApplyStatus.CommitFailed : JumpListApplyStatus.UnknownState,
+                                ShellState = JumpListShellState.Unknown
+                            };
+                    }
+                    if (scenario == "second-pending") return Pending(categoryKeys[1]);
+                    if (scenario == "no-progress") return Pending(categoryKeys[0]);
+                    bool fallback = scenario is "first-denial" or "later-denial" or "pending-fallback";
+                    if (scenario == "later-denial")
+                        accepted = Plan(JumpListPlanPhase.PrivacyFallbackRetry, 2)!;
+                    var tasks = (fallback ? accepted.PrivacyFallbackEntries! : accepted.Entries)
+                        .Select(entry => entry!).ToArray();
+                    commits++;
+                    return new()
+                    {
+                        Status = JumpListApplyStatus.Success, ShellState = JumpListShellState.Applied,
+                        EffectiveDisplayMode = fallback ? JumpListDisplayMode.TasksFallback : JumpListDisplayMode.CategoryAndTasks,
+                        BeginListSlots = scenario == "later-denial" ? 2u : 1u,
+                        CommittedTasks = scenario switch
+                        {
+                            "null-committed" => null,
+                            "empty-committed" => [],
+                            "wrong-committed" => tasks.Reverse().ToArray(),
+                            _ => tasks
+                        }
+                    };
+                });
+                return ShellSession.ApplyDirect(fake, plan, record, cancellation);
+            }, action => { gates++; return action(); });
+
+            DirectShellOutcome outcome;
+            try { outcome = service.Apply(list.Id); }
+            finally { locked?.Dispose(); }
+            var expected = scenario switch
+            {
+                "normal" or "pending-normal" => DirectShellOutcome.Normal,
+                "first-denial" or "later-denial" or "pending-fallback" => DirectShellOutcome.Alternative,
+                "second-pending" or "revision-conflict" or "cancelled" => DirectShellOutcome.RemovalPending,
+                "unmatched" or "no-progress" => DirectShellOutcome.RemovalUnverified,
+                "save-failure" or "journal-failure" => DirectShellOutcome.StateSaveFailed,
+                _ => DirectShellOutcome.Unknown
+            };
+            var final = State();
+            Require(outcome == expected && gates == 1, $"{scenario}: outcome {outcome}, expected {expected}");
+            Require(applies == (scenario == "no-progress" || scenario.StartsWith("pending-") || scenario == "second-pending" ? 2 : 1),
+                $"{scenario}: Apply count {applies}");
+            int expectedPlanners = scenario switch
+            {
+                "later-denial" or "journal-failure" => applies + 1,
+                "pending-normal" => applies - 1,
+                _ => applies
+            };
+            Require(planners == expectedPlanners, $"{scenario}: planner count {planners}");
+            Require(commits == (expected is DirectShellOutcome.Normal or DirectShellOutcome.Alternative ||
+                scenario.EndsWith("-committed") ? 1 : 0), $"{scenario}: simulated Commit count {commits}");
+            Require((final.Journal is not null) == (expected == DirectShellOutcome.Unknown || scenario == "save-failure"),
+                $"{scenario}: journal completion/recovery");
+            if (scenario == "second-pending")
+                Require(final.Excluded.SetEquals([firstItem.Id.ToString("N"), secondItem.Id.ToString("N")]),
+                    "second Pending saved without third Apply");
+            if (expected is DirectShellOutcome.Normal or DirectShellOutcome.Alternative)
+            {
+                var success = final.Success!;
+                Require(success.Operation == operation && success.Revision == saved.Revision &&
+                    success.BeginListSlots == (scenario == "later-denial" ? 2u : 1u) &&
+                    success.Effective[0].Entries.Last()!.Arguments == "--activate" &&
+                    success.Effective.SelectMany(block => block.Entries).Any(entry => entry?.Title == sibling.Name),
+                    $"{scenario}: effective record and distinct same-executable sibling");
+                if (scenario == "pending-fallback")
+                    Require(success.Effective.Length == 1 &&
+                        success.Effective[0].Entries.Select(entry => entry?.Title)
+                            .SequenceEqual([secondItem.Name, sibling.Name, null, "前のJumpList", "次のJumpList", "JumpList Launcherを開く"]),
+                        "effective fallback ordering and normalized separators");
+            }
+            else
+                Require(final.Success is null, $"{scenario}: no success recorded");
+            Console.WriteLine($"PASS: {scenario}: Apply={applies}, planner={planners}, operation={gates}, " +
+                $"simulated Commit={commits}, exclusions={final.Excluded.Count}, journal={final.Journal is not null}, outcome={outcome}");
+        }
+    }
+
+    private sealed class PlannedPublisher(Func<JumpListDefinition, JumpListPlanner, JumpListApplyResult> apply) : IJumpListPublisher
+    {
+        public JumpListPublisherState State => JumpListPublisherState.Running;
+        public Task<JumpListApplyResult> ApplyPlannedAsync(JumpListDefinition definition, JumpListPlanner planner,
+            CancellationToken cancellationToken = default) => Task.FromResult(apply(definition, planner));
+        public Task<JumpListApplyResult> ApplyAsync(JumpListDefinition definition, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<JumpListApplyResult> DeleteListAsync(string? appUserModelId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<JumpListShutdownResult> ShutdownAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public void Dispose() { }
+    }
+
     private static void CheckDeleteConflict(string root, string scope, string executable, string appId)
     {
         var first = OwnedJumpList.Create("First");
@@ -201,7 +409,7 @@ internal static partial class DirectShellChecks
         var store = new DirectJumpListStore(Path.Combine(root, "delete-settings.json"));
         var original = store.Save(new([first, second]), null).Snapshot!;
         var service = new DirectShellService(store, Path.Combine(root, "delete-state.json"),
-            appId, executable, scope, plan =>
+            appId, executable, scope, (plan, _, _) =>
             {
                 if (plan.ListId == second.Id)
                     Require(store.Save(original.Settings.RenameJumpList(first.Id, "Changed during Apply"),
@@ -213,6 +421,52 @@ internal static partial class DirectShellChecks
             service.ReadStatus().LastSuccess?.ListId == second.Id &&
             service.ReadStatus().LastSuccess?.Revision == original.Revision &&
             store.Load().Snapshot!.Settings.JumpLists.Length == 2, "delete conflict preserves both lists and recorded revision");
+    }
+
+    private static void CheckPendingDelete(string root, string scope, string executable, string appId)
+    {
+        var active = OwnedJumpList.Create("Published");
+        var firstRemoval = OwnedLink.Create("First", executable);
+        var secondRemoval = OwnedLink.Create("Second", executable);
+        var next = OwnedJumpList.Create("Replacement") with
+        {
+            Categories = [OwnedCategory.Create("Items") with { Items = [firstRemoval, secondRemoval] }]
+        };
+        var store = new DirectJumpListStore(Path.Combine(root, "pending-delete-settings.json"));
+        var saved = store.Save(new([active, next]), null).Snapshot!;
+        int switchApplies = 0;
+        DirectShellService CreateService(string file) => new(store, Path.Combine(root, file),
+            appId, executable, scope, (plan, _, _) =>
+            {
+                if (plan.ListId == active.Id)
+                    return new(DirectShellOutcome.Normal, DirectShellProjection.Describe(plan.Normal));
+                switchApplies++;
+                var item = plan.Normal.Categories[0]!.Destinations[0];
+                return new(DirectShellOutcome.RemovalPending,
+                    Removed: [new(item.Key, RemovedDestinationKind.Matched, MatchConfidence.Exact, false, null, null)]);
+            }, action => action());
+        var service = CreateService("pending-delete-state.json");
+        Require(service.Apply(active.Id) == DirectShellOutcome.Normal, "establish active list before pending switch");
+        var success = service.ReadStatus().LastSuccess!;
+        Require(service.Delete(active.Id, saved.Revision!, expectedActive: true) == DirectShellOutcome.RemovalPending &&
+            switchApplies == 2 && service.ReadStatus().LastSuccess?.Operation == success.Operation &&
+            !service.ReadStatus().RecoveryRequired && store.Load().Snapshot!.Settings.JumpLists.Length == 2,
+            "second Pending preserves prior success and active list without requiring recovery");
+        Console.WriteLine("PASS: active deletion held after two Pending results; prior success retained");
+
+        service = CreateService("pending-ipc-state.json");
+        Require(service.Apply(active.Id) == DirectShellOutcome.Normal, "establish active list before IPC fixture");
+        var dispatcher = new DirectCommandDispatcher(service, _ => { }, () => { });
+        var request = Guid.NewGuid();
+        string arguments = $"{DirectShellProjection.Next} {scope}";
+        switchApplies = 0;
+        var accepted = dispatcher.Accept(request, arguments);
+        Require(accepted is not null && ReferenceEquals(accepted, dispatcher.Accept(request, arguments)) &&
+            accepted.GetAwaiter().GetResult() == DirectShellOutcome.RemovalPending &&
+            ReferenceEquals(accepted, dispatcher.Accept(request, arguments)) && switchApplies == 2,
+            "IPC replay shares one logical operation with at most two calls");
+        dispatcher.StopAccepting().GetAwaiter().GetResult();
+        Console.WriteLine("PASS: repeated IPC request shared one logical operation and two Apply calls");
     }
 
     private static void Require(bool condition, string label)

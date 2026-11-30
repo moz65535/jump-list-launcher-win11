@@ -600,7 +600,9 @@ internal sealed class ShellUpdates
             {
                 Destinations = category.Destinations.Select(d => d with { Link = UpdateLink(d.Link) }).ToArray(),
                 TasksFallback = category.TasksFallback?.Select(UpdateEntry).ToArray()
-            }), definition.RemovedDestinationTracking);
+            }), definition.RemovedDestinationTracking)
+            .WithAutoSeparateTasksFallback(definition.AutoSeparateTasksFallback)
+            .WithPrivacyFallbackEntries(definition.PrivacyFallbackEntries?.Select(UpdateEntry));
         // Preserve the already validated list if a resource path isn't accepted by ShellInterop.
         return JumpListValidator.Validate(updated).Count == 0 ? updated : definition;
     }

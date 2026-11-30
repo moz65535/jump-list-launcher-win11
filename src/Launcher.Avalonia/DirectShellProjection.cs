@@ -49,10 +49,11 @@ internal static class DirectShellProjection
 
         string Key(OwnedEntry entry) => entry.Id.ToString("N");
         bool Visible(OwnedEntry entry) => !excluded.Contains(Key(entry));
+        string Arguments(OwnedLink link, DirectLaunch launch) => $"{RunVerb} {scope} {Key(link)} {launch.Token()}";
         JumpTaskDefinition Link(OwnedLink link)
         {
             var launch = DirectLaunch.From(link);
-            string arguments = $"{RunVerb} {scope} {Key(link)} {launch.Token()}";
+            string arguments = Arguments(link, launch);
             launches.Add(arguments, launch);
             icons.Add(arguments, (link.Target, link.ShellParsingName, link.CustomIcon, link.AppsFolderAumid));
             return Task(link.Name, arguments);
@@ -86,9 +87,12 @@ internal static class DirectShellProjection
             JumpListEntry.ForTask(Task("JumpList Launcherを開く", "--activate"))
         };
         var substitute = categories.Select(category => category.Destinations
-            .Select(destination => JumpListEntry.ForTask(destination.Link)).ToArray());
+            .Select(destination => JumpListEntry.ForKeyedTask(destination.Key, destination.Link)).ToArray());
         var matchOnly = new List<JumpDestinationMatch>();
-        foreach (var arguments in (historical ?? []).Distinct(StringComparer.Ordinal))
+        var hiddenArguments = list.Categories.SelectMany(category => category.Items.OfType<OwnedLink>())
+            .Where(item => !Visible(item))
+            .Select(item => Arguments(item, DirectLaunch.From(item)));
+        foreach (var arguments in hiddenArguments.Concat(historical ?? []).Distinct(StringComparer.Ordinal))
         {
             if (activeArguments.Contains(arguments)) continue;
             string matchKey = MatchKey(arguments);
@@ -104,16 +108,16 @@ internal static class DirectShellProjection
             Join([userTasks, fixedTasks]), categories, tracking);
         var alternative = JumpListDefinition.FromEntriesWithCategories(appId,
             Join([userTasks, .. substitute, fixedTasks]), [], null);
-        return new(id, saved.Revision, normal, alternative, launches, removalIds, icons);
+        return new(id, saved.Revision, normal.WithPrivacyFallbackEntries(alternative.Entries), alternative, launches, removalIds, icons);
     }
 
-    internal static DirectPublishedBlock[] Describe(JumpListDefinition definition)
+    internal static DirectPublishedBlock[] Describe(JumpListDefinition definition, IReadOnlyList<JumpListEntry?>? tasks = null)
     {
         static DirectPublishedEntry Entry(JumpTaskDefinition link) =>
             new(link.Title!, link.Arguments!, link.IconResourcePath, link.IconResourceIndex);
 
         return [
-            new(null, definition.Entries.Select(entry => entry?.Task is { } task ? Entry(task) : null).ToArray()),
+            new(null, (tasks ?? definition.Entries).Select(entry => entry?.Task is { } task ? Entry(task) : null).ToArray()),
             .. definition.Categories.Select(category => new DirectPublishedBlock(category!.Name,
                 category.Destinations.Select(destination => Entry(destination.Link)).ToArray()))
         ];

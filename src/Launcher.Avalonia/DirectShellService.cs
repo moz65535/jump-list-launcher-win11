@@ -6,7 +6,7 @@ namespace Launcher.AvaloniaApp;
 
 internal enum DirectShellOutcome
 {
-    Skipped, Deleted, Launched, Rejected, Busy, RemovalPending, PreparationFailed, Unchanged, Unknown, Normal, Alternative, StateSaveFailed
+    Skipped, Deleted, Launched, Rejected, Busy, RemovalPending, PreparationFailed, Unchanged, Unknown, Normal, Alternative, StateSaveFailed, RemovalUnverified
 }
 
 internal sealed record DirectShellReceipt(DirectShellOutcome Outcome, DirectPublishedBlock[]? Effective = null,
@@ -22,11 +22,18 @@ internal sealed record DirectShellDocument(int Version, string Scope, string App
     DirectShellCandidate? Journal = null, string? AutoRevision = null,
     Dictionary<string, DirectLaunch>? Uncertain = null);
 
+internal delegate DirectShellReceipt DirectShellPublisher(DirectShellPlan plan,
+    Action<DirectShellPlan> recordCandidate, CancellationToken cancellation);
+
 internal sealed class DirectShellService(
     DirectJumpListStore store, string stateFile, string appId, string executable, string scope,
-    Func<DirectShellPlan, DirectShellReceipt> publish, Func<Func<DirectShellOutcome>, DirectShellOutcome> gate,
+    DirectShellPublisher publish, Func<Func<DirectShellOutcome>, DirectShellOutcome> gate,
     Action<string>? log = null, bool simulated = true)
 {
+    private readonly CancellationTokenSource stopping = new();
+
+    internal void StopPublishing() => stopping.Cancel();
+
     private static readonly JsonSerializerOptions Json = new()
     {
         AllowDuplicateProperties = false,
@@ -164,10 +171,12 @@ internal sealed class DirectShellService(
     }
 
     private DirectShellOutcome ApplyLocked(DirectShellDocument state, DirectSettingsSnapshot saved,
-        Guid listId, bool recover, bool auto, bool retryRemovals = true)
+        Guid listId, bool recover, bool auto, Guid? operationId = null)
     {
         if (state.Journal is not null && !recover) return DirectShellOutcome.Unknown;
-        var operation = Guid.NewGuid();
+        if (stopping.IsCancellationRequested)
+            return operationId is null ? DirectShellOutcome.Unchanged : DirectShellOutcome.RemovalPending;
+        var operation = operationId ?? Guid.NewGuid();
         string context = $"operation={operation:N} list={listId:N} revision={saved.Revision}";
         DirectShellPlan plan;
         try
@@ -209,7 +218,29 @@ internal sealed class DirectShellService(
 
         Log($"{(simulated ? "simulated" : "real")} publisher invoked {context}");
         DirectShellReceipt receipt;
-        try { receipt = publish(plan); }
+        bool candidateSaveFailed = false;
+        try
+        {
+            receipt = publish(plan, candidate =>
+            {
+                var recorded = prepared with
+                {
+                    Journal = prepared.Journal! with
+                    {
+                        Requested = DirectShellProjection.Describe(candidate.Normal),
+                        Alternative = DirectShellProjection.Describe(candidate.Alternative)
+                    }
+                };
+                try { Write(recorded); }
+                catch (Exception ex) when (IsStorageFailure(ex))
+                {
+                    candidateSaveFailed = true;
+                    throw;
+                }
+                prepared = recorded;
+                plan = candidate;
+            }, stopping.Token);
+        }
         catch (Exception)
         {
             Log($"publisher result unknown {context}");
@@ -220,10 +251,9 @@ internal sealed class DirectShellService(
         if (outcome is DirectShellOutcome.Normal or DirectShellOutcome.Alternative)
         {
             var expected = outcome == DirectShellOutcome.Normal ? prepared.Journal!.Requested : prepared.Journal!.Alternative;
-            if (receipt.Effective is not { } effective || effective.Length != expected.Length ||
+            if (candidateSaveFailed || receipt.Effective is not { } effective || effective.Length != expected.Length ||
                 !effective.Zip(expected).All(pair => pair.First.Category == pair.Second.Category &&
-                    pair.First.Entries.Select(entry => entry?.Arguments)
-                        .SequenceEqual(pair.Second.Entries.Select(entry => entry?.Arguments))))
+                    pair.First.Entries.SequenceEqual(pair.Second.Entries)))
                 return DirectShellOutcome.Unknown;
 
             var preserved = new Dictionary<string, DirectLaunch>(state.Launches, StringComparer.Ordinal);
@@ -245,18 +275,27 @@ internal sealed class DirectShellService(
         }
         else if (outcome == DirectShellOutcome.RemovalPending)
         {
-            var removals = receipt.Removed?.Where(item => !item.AlreadyExcluded).ToArray();
-            if (removals is not { Length: > 0 } || removals.Any(item => item.Kind != RemovedDestinationKind.Matched ||
-                item.Confidence != MatchConfidence.Exact || item.Key is null || !plan.RemovalIds.ContainsKey(item.Key)))
-                return DirectShellOutcome.Unknown;
-            prepared = prepared with
+            var removals = receipt.Removed?.Where(item => item.Kind == RemovedDestinationKind.Matched && !item.AlreadyExcluded).ToArray();
+            if (removals is not { Length: > 0 } ||
+                receipt.Removed!.Any(item => item.Kind is RemovedDestinationKind.Unreadable or RemovedDestinationKind.Ambiguous) ||
+                removals.Any(item => item.Confidence != MatchConfidence.Exact ||
+                    item.Key is null || !plan.RemovalIds.ContainsKey(item.Key)))
             {
-                Journal = state.Journal,
-                Excluded = [.. state.Excluded, .. removals.Select(item => plan.RemovalIds[item.Key!])]
-            };
+                outcome = DirectShellOutcome.RemovalUnverified;
+                prepared = prepared with { Journal = state.Journal };
+            }
+            else
+            {
+                var excluded = new HashSet<string>(state.Excluded, StringComparer.Ordinal);
+                excluded.UnionWith(removals.Select(item => plan.RemovalIds[item.Key!]));
+                if (excluded.Count == state.Excluded.Count)
+                    outcome = DirectShellOutcome.RemovalUnverified;
+                prepared = prepared with { Journal = state.Journal, Excluded = excluded };
+            }
         }
-        else if (outcome == DirectShellOutcome.Unchanged || outcome == DirectShellOutcome.Skipped)
+        else if (outcome is DirectShellOutcome.Unchanged or DirectShellOutcome.Skipped)
         {
+            if (candidateSaveFailed) outcome = DirectShellOutcome.StateSaveFailed;
             prepared = prepared with { Journal = state.Journal };
         }
         else
@@ -271,8 +310,12 @@ internal sealed class DirectShellService(
             Log($"result persistence failed {context}");
             return DirectShellOutcome.StateSaveFailed;
         }
-        if (outcome == DirectShellOutcome.RemovalPending && retryRemovals)
-            return ApplyLocked(prepared, saved, listId, recover, auto, retryRemovals: false);
+        if (outcome == DirectShellOutcome.RemovalPending && operationId is null && !stopping.IsCancellationRequested)
+        {
+            var current = store.Load();
+            if (current.Status == DirectSettingsStatus.Loaded && current.Snapshot!.Revision == saved.Revision)
+                return ApplyLocked(prepared, saved, listId, recover, auto, operation);
+        }
         return outcome;
     }
 

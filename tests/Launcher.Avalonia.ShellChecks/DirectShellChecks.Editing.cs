@@ -75,7 +75,7 @@ internal static partial class DirectShellChecks
         int calls = 0;
         bool failUnknown = false;
         var service = new DirectShellService(store, Path.Combine(root, "edit-state.json"), appId, executable, scope,
-            plan =>
+            (plan, _, _) =>
             {
                 calls++;
                 return failUnknown ? new(DirectShellOutcome.Unknown) :

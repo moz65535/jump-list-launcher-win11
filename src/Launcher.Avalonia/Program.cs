@@ -148,6 +148,7 @@ internal static class Program
             }
             finally
             {
+                service.StopPublishing();
                 var pending = dispatcher.StopAccepting();
                 ipc.DisposeAsync().AsTask().GetAwaiter().GetResult();
                 pending.GetAwaiter().GetResult();
@@ -163,7 +164,7 @@ internal static class Program
 
     private static DirectShellService CreateDisabledService(DirectJumpListStore store, string directory,
         string appId, string scope) => new(store, Path.Combine(directory, "shell", "direct-publication.json"),
-            appId, Environment.ProcessPath!, scope, _ => new(DirectShellOutcome.Skipped),
+            appId, Environment.ProcessPath!, scope, (_, _, _) => new(DirectShellOutcome.Skipped),
             action => action(), simulated: false);
 }
 public sealed class App : Application
