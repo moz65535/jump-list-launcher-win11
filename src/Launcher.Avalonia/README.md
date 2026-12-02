@@ -9,6 +9,12 @@ PowerShell スクリプトは PowerShell 7（`pwsh`）で実行します。
 
 ローカルの Directory.Build.props / targets は、WPF 版のチャネル設定や出力先・ネイティブヘルパーのターゲットを継承しないためのものです。
 
+## 現行 APP-30 の設計方針
+
+[設計判断](../../docs/DESIGN-DECISIONS.md) に従い、製品と VM の実環境検証には同じ General を使用します。DevelopmentVm、GeneralShellTest、独自 Setup と専用 SetupChecks は廃止決定済みで、コード撤去待ちです。以下の専用モード、専用 VM ゲート、SetupChecks の説明は残存構成の参照用です。
+
+以下の MSI の説明は旧 General の採用・検証実績に関するものです。現行 APP-30 への MSI 導入と検証は別工程です。結果不明時の通常編集・設定保存の設計方針も別工程で確認します（DEC-005）。
+
 ## ビルドモード（APP-14E-03）
 
 `dotnet build src/Launcher.Avalonia/Launcher.Avalonia.csproj -c Debug` は既定の `Disabled` ビルドです。実 Shell 操作は無効です。Debug／Release と次のモード指定は独立しています。

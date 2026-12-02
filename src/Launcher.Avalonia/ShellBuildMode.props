@@ -4,8 +4,10 @@
     <BaseOutputPath>bin/$(LauncherShellMode)/</BaseOutputPath>
     <BaseIntermediateOutputPath>obj/$(LauncherShellMode)/</BaseIntermediateOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+    <!-- RETIRED_PENDING_REMOVAL: DEC-002. See docs/DESIGN-DECISIONS.md. Do not extend or reactivate this component. -->
     <DefineConstants Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">$(DefineConstants);LAUNCHER_DEVELOPMENT_VM</DefineConstants>
     <DefineConstants Condition="'$(LauncherShellMode)' == 'General'">$(DefineConstants);LAUNCHER_GENERAL</DefineConstants>
+    <!-- RETIRED_PENDING_REMOVAL: DEC-003. See docs/DESIGN-DECISIONS.md. Do not extend or reactivate this component. -->
     <DefineConstants Condition="'$(LauncherShellMode)' == 'GeneralShellTest'">$(DefineConstants);LAUNCHER_GENERAL;LAUNCHER_GENERAL_SHELL_TEST</DefineConstants>
     <DefineConstants Condition="'$(LauncherShellMode)' == 'UiReview'">$(DefineConstants);LAUNCHER_SHELL_DISABLED;LAUNCHER_UI_REVIEW</DefineConstants>
     <DefineConstants Condition="'$(LauncherShellMode)' == 'Disabled'">$(DefineConstants);LAUNCHER_SHELL_DISABLED</DefineConstants>

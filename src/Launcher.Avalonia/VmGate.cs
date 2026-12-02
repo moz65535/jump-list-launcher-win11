@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 namespace Launcher.AvaloniaApp;
 
+// RETIRED_PENDING_REMOVAL: DEC-002. See docs/DESIGN-DECISIONS.md. Do not extend or reactivate this component.
 // Operator attestation prevents accidental use, not a malicious administrator.
 internal sealed record VmApproval(string VmId, bool HostVerifiedRunning, bool CollisionChecked, bool RecoveryChecked,
     string Machine, string UserSid, int Session, string AppId, string Executable, string Shortcut, string DataDirectory);

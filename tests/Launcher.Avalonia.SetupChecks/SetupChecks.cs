@@ -4,6 +4,7 @@ using System.Security.Principal;
 using System.Text.Json;
 using Launcher.AvaloniaApp;
 
+// RETIRED_PENDING_REMOVAL: DEC-001. See docs/DESIGN-DECISIONS.md. Do not extend or reactivate this component.
 if (args is not [var package]) throw new ArgumentException("Pass the isolated General candidate ZIP.");
 using var user = WindowsIdentity.GetCurrent();
 var sid = user.User!;

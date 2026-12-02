@@ -3,6 +3,7 @@ using System.Security.Principal;
 
 namespace Launcher.AvaloniaApp;
 
+// RETIRED_PENDING_REMOVAL: DEC-001. See docs/DESIGN-DECISIONS.md. Do not extend or reactivate this component.
 internal static class SetupProgram
 {
     [STAThread]

@@ -37,6 +37,7 @@ internal static class GeneralShellSetup
 #endif
 
 #if LAUNCHER_GENERAL_SHELL_TEST
+    // RETIRED_PENDING_REMOVAL: DEC-003. See docs/DESIGN-DECISIONS.md. Do not extend or reactivate this component.
     internal static GeneralShellSetup Inspect()
     {
         var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);

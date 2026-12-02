@@ -1,0 +1,53 @@
+# JumpList Launcher Avalonia の設計判断
+
+2026-12-02、APP-30-DESIGN-DECISIONS01 でユーザーが確定した方針を記録する。
+`ACTIVE` は適用中の設計判断。`RETIRED_PENDING_REMOVAL` は廃止決定済みでコード撤去待ちを示す。撤去と構成変更は別工程で実施する。
+
+## DEC-001 独自 Setup の廃止
+
+状態 **RETIRED_PENDING_REMOVAL**
+
+- 独自 Setup は正式な配布方式として使用しない。Setup と専用 SetupChecks は撤去対象とする。
+- 独自の install／update／restore の追加開発は禁止する。残存コードは現行仕様として扱わない。
+- 廃止済み Setup との整合性確保を目的とする製品側の追加実装も行わない。
+- Advanced Installer Freeware Simple MSI は旧 General で採用され、検証実績がある。現行 APP-30 には未導入で、現行版での動作は未確認。現行版のインストーラー整備は別工程とする。
+
+## DEC-002 DevelopmentVm の廃止
+
+状態 **RETIRED_PENDING_REMOVAL**
+
+- VM 専用ビルドを製品検証の前提としない。`VmGate.local.json` や専用発行資格のための追加開発を行わない。
+- APP-30-COLD-NAV01 で判明した VM 固有問題は専用構成の廃止によって解消する。製品 General の未起動時（cold）の「前／次」の実環境検証は維持する。
+
+## DEC-003 GeneralShellTest の廃止
+
+状態 **RETIRED_PENDING_REMOVAL**
+
+- 製品 General による代替実環境検証後に撤去する。
+- 専用 SID・SessionId バインドによる publish は不要とする。専用ゲートと UI 制限の追加開発は禁止する。
+- 製品と共用する有用な安全機構は維持する。
+
+## DEC-004 ビルド構成の最小化
+
+状態 **ACTIVE**
+
+- General を製品版兼 VM 実環境検証用とし、製品と同一のバイナリ・機能・起動経路を検証する。検証のためだけに製品の動作を変更しない。
+- UiReview は維持し、ShellChecks は General ベースへ集約する。Disabled は暫定維持とし、WPF は今回の整理対象外とする。
+- 実行環境や実行時の設定で合理的かつ安全に解決できる場合は、新しいビルド構成を増やさない。
+
+## DEC-005 製品安全機構の維持
+
+状態 **ACTIVE**
+
+- 発行 journal と結果不明時の停止を維持する。
+- 排他、IPC 分離、自アプリ AUMID の保護を維持する。
+- 設定の改訂照合と原子的保存を維持する。
+- 既存設定・履歴・登録・バックアップを保全する。
+- 廃止対象を撤去する際も、製品の安全機構を維持する。
+- 結果不明時の通常編集・設定保存の扱いは未確定とし、別工程で確認する。今回、新たな禁止仕様は定めない。
+
+## 根拠資料
+
+- APP-30-BUILD-MODE-AUDIT01 は各構成と製品 General への集約案を整理した初回監査。独自 Setup／SetupChecks の維持案は APP-30-BUILD-MODE-AUDIT02 の依存関係再監査・改訂案と今回の決定により更新された。
+- APP-15 のインストーラー経緯は、[2026-11-19 開発日報](https://app.notion.com/p/41dab84f812d813e8914c02dd1e3d309) の隔離 PoC 記録と、[2026-11-20 開発日報](https://app.notion.com/p/41eab84f812d818b9cbbf0f94175cbd3) の旧 General での運用採用記録、AUDIT02 が照合した生成物・VM 記録・README コミットに基づく。
+- APP-15 の CLOSE01 単体完了報告原本は AUDIT02 で未取得。APP-30-COLD-NAV01 の個別記録も AUDIT01 で未確認。いずれも原本確認済みとして扱わない。

@@ -5,6 +5,7 @@ using Launcher.AvaloniaApp;
 using ShellInterop.Core.JumpLists;
 using System.Text.Json;
 
+// RETIRED_PENDING_REMOVAL: DEC-003. See docs/DESIGN-DECISIONS.md. Do not extend or reactivate this component.
 internal static class GeneralShellTestChecks
 {
     internal static async Task ProbeOperationLock(string stateDirectory)
