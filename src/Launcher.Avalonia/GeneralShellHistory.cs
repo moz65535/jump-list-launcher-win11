@@ -14,11 +14,6 @@ internal sealed class GeneralShellHistory(string directory)
 {
     internal string Owner => Path.Combine(directory, "owner.json");
     internal string Journal => Path.Combine(directory, "shell-operation.json");
-    #if LAUNCHER_GENERAL_SHELL_TEST
-    private const int Version = 1;
-#else
-    private const int Version = 2;
-#endif
     private static readonly JsonSerializerOptions Json = new()
     {
         AllowDuplicateProperties = false,
@@ -34,14 +29,20 @@ internal sealed class GeneralShellHistory(string directory)
                 throw new InvalidDataException();
             using var stream = File.OpenRead(Owner);
             var owner = JsonSerializer.Deserialize<GeneralShellOwner>(stream, Json);
-            if (owner is { Version: Version, Setup: { Executable: not null, Shortcut: not null, SettingsDirectory: not null } } &&
+            if (owner is { Setup: { Executable: not null, Shortcut: not null, SettingsDirectory: not null } } &&
                 setup.Matches(owner.Setup) && owner.SuccessfulUpdate != Guid.Empty)
             {
-#if !LAUNCHER_GENERAL_SHELL_TEST
-                if (binding is null || owner.Lock is not { Directory: not null, File: not null } ||
+#if LAUNCHER_GENERAL_SHELL_TEST
+                // Legacy owners can omit the binding. A persisted binding must match.
+                if (owner.Version == 1 && owner.Lock is null) return owner;
+#endif
+                if (owner.Version is not (2
+#if LAUNCHER_GENERAL_SHELL_TEST
+                    or 1
+#endif
+                    ) || binding is null || owner.Lock is not { Directory: not null, File: not null } ||
                     !binding.Matches(owner.Lock))
                     throw new ShellRefusedException(ShellRefusal.SetupMismatch);
-#endif
                 return owner;
             }
         }

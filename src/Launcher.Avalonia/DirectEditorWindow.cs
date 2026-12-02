@@ -135,16 +135,16 @@ internal sealed partial class DirectEditorWindow : Window
             "旧リンクが残っている場合は、使用するJumpListを選んで明示反映してください。");
     }
 
+#if LAUNCHER_GENERAL_SHELL_TEST
+    internal Action RequireTestEligibility { private get; set; } =
+        () => throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
+#endif
+
     private bool Dirty => draft != saved.Settings;
     private OwnedJumpList Current => draft.JumpLists.First(list => list.Id == selection.ListId);
     private OwnedCategory? Category => Current.Categories.FirstOrDefault(category => category.Id == selection.CategoryId);
     private ImmutableArray<OwnedEntry> Entries => selection.Tasks ? Current.Tasks.Items : Category?.Items ?? [];
-    private bool CanPublish =>
-#if LAUNCHER_GENERAL_SHELL_TEST
-        false;
-#else
-        !review && !stateUnreadable && Program.ShellMode;
-#endif
+    private bool CanPublish => !review && !stateUnreadable && Program.ShellMode;
 
     private void AddPane(Control control, int column)
     {
@@ -515,7 +515,13 @@ internal sealed partial class DirectEditorWindow : Window
     {
         if (!review && index >= 0 && Entries[index] is OwnedLink link)
         {
-            try { ItemLauncher.Start(DirectLaunch.From(link).ToItem(link.Id)); }
+            try
+            {
+#if LAUNCHER_GENERAL_SHELL_TEST
+                RequireTestEligibility();
+#endif
+                ItemLauncher.Start(DirectLaunch.From(link).ToItem(link.Id));
+            }
             catch (Exception ex) { Message(ex.Message); }
         }
         return Task.CompletedTask;
@@ -537,6 +543,11 @@ internal sealed partial class DirectEditorWindow : Window
     private async Task<bool> Save(bool synchronize = true)
     {
         if (!Dirty && saved.Revision is not null) return true;
+#if LAUNCHER_GENERAL_SHELL_TEST
+        try { RequireTestEligibility(); }
+        catch (Exception ex) { Message(ex.Message); return false; }
+        synchronize = false;
+#endif
         var previous = saved;
         var settings = draft;
         var result = await Run(() =>
@@ -628,6 +639,10 @@ internal sealed partial class DirectEditorWindow : Window
 
     private async Task DeleteList()
     {
+#if LAUNCHER_GENERAL_SHELL_TEST
+        await Task.CompletedTask;
+        Message("隔離試験ではJumpListの削除を無効にしています。");
+#else
         if (publication.RecoveryRequired)
         {
             Message("発行状態を確認できるまでJumpListの削除を保留します。");
@@ -662,6 +677,7 @@ internal sealed partial class DirectEditorWindow : Window
             }
         }
         Message(OutcomeText(result));
+#endif
     }
 
     private static string OutcomeText(DirectShellOutcome result) => result switch
@@ -701,6 +717,9 @@ internal sealed partial class DirectEditorWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var theme = new ComboBox { ItemsSource = Enum.GetValues<LauncherTheme>(), SelectedItem = draft.Theme };
         var sync = new CheckBox { Content = "使用中のJumpListを自動同期", IsChecked = draft.AutoShellSync };
+#if LAUNCHER_GENERAL_SHELL_TEST
+        sync.IsEnabled = false;
+#endif
         var custom = new CheckBox { Content = "カスタム絵文字パレット", IsChecked = draft.EmojiPalette.HasValue };
         var palette = new TextBox { Text = EmojiPalette.Format(Palette), AcceptsReturn = true, MinHeight = 80,
             IsEnabled = custom.IsChecked == true };

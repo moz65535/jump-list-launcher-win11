@@ -46,7 +46,26 @@ internal static class GeneralShellTestChecks
         });
         File.WriteAllText(ownerPath, originalOwner);
 #if LAUNCHER_GENERAL_SHELL_TEST
+        session.CheckTestStartup();
+        using (var active = new GeneralFileLease())
+        {
+            Require(active.AcquireOperation(settingsPath).Matches(binding), "incorrect lock identity");
+            session.CheckTestStartup();
+            var service = session.CreateDirectService("fixture");
+            Require(service.Navigate(true) == DirectShellOutcome.Busy && factories == 0,
+                "startup inspection bypassed the publication lock");
+        }
+        File.WriteAllText(ownerPath, JsonSerializer.Serialize(owner with { Version = 2, Lock = binding }));
+        session.CheckTestStartup();
+        File.WriteAllText(ownerPath, JsonSerializer.Serialize(owner with
+        {
+            Version = 2,
+            Lock = binding with { File = binding.File with { FileIdLow = binding.File.FileIdLow ^ 1 } }
+        }));
+        await Refused(() => Task.Run(session.CheckTestStartup), ShellRefusal.SetupMismatch);
+        File.WriteAllText(ownerPath, originalOwner);
         await CheckTestGuestBoundary(settingsPath, history.Journal, ownerPath, originalOwner, settings, definition);
+        await CheckDirectTestPublication(settingsPath, setup);
 #else
         var appData = Path.GetDirectoryName(Path.GetDirectoryName(settingsPath))!;
         string image = GeneralShellSetup.InstalledImage(appData);
@@ -265,33 +284,93 @@ internal static class GeneralShellTestChecks
     }
 
 #if LAUNCHER_GENERAL_SHELL_TEST
+    private static async Task CheckDirectTestPublication(string settingsPath, GeneralShellSetup setup)
+    {
+        var directory = Path.GetDirectoryName(settingsPath)!;
+        var store = new DirectJumpListStore(Path.Combine(directory, DirectJumpListStore.FileName));
+        var first = OwnedJumpList.Create("First");
+        var second = OwnedJumpList.Create("Second");
+        Require(store.Save(new([first, second]), null).Status == DirectSettingsStatus.Saved, "direct setup save");
+        var statePath = Path.Combine(directory, "shell", "direct-publication.json");
+        var scope = Guid.NewGuid().ToString("N");
+        bool allowed = true;
+        int publishes = 0;
+        var session = new ShellSession(settingsPath, () => setup,
+            () =>
+            {
+                if (!allowed) throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
+            }, () => new FakePublisher(plan =>
+            {
+                Require(File.Exists(statePath), "direct publisher invoked before journal");
+                publishes++;
+                return publishes == 3
+                    ? new() { Status = JumpListApplyStatus.CommitFailed, ShellState = JumpListShellState.Unknown }
+                    : FakePublisher.Applied with
+                    {
+                        EffectiveDisplayMode = JumpListDisplayMode.TasksOnly,
+                        CommittedTasks = plan.Entries.Select(entry => entry!).ToArray(),
+                        BeginListSlots = 20
+                    };
+            }));
+        session.CheckTestStartup();
+        var service = session.CreateDirectService(scope);
+        Require(service.Apply(first.Id) == DirectShellOutcome.Normal && publishes == 1 &&
+            service.ReadStatus().LastSuccess?.ListId == first.Id, "allowed test did not use the Direct publisher");
+        var dispatcher = new DirectCommandDispatcher(service,
+            _ => throw new Exception("unexpected item launch"), () => throw new Exception("unexpected activation"));
+        string next = $"{DirectShellProjection.Next} {scope}";
+        var baseline = File.ReadAllBytes(statePath);
+        allowed = false;
+        Require(await dispatcher.Accept(Guid.NewGuid(), next)! == DirectShellOutcome.Busy &&
+            publishes == 1 && File.ReadAllBytes(statePath).SequenceEqual(baseline),
+            "cold dispatch bypassed revoked operation gate");
+        allowed = true;
+        var request = Guid.NewGuid();
+        Require(dispatcher.AcceptEnvelope($"direct-v1 {request:N} {next}") &&
+            await dispatcher.Accept(request, next)! == DirectShellOutcome.Normal &&
+            service.ReadStatus().LastSuccess?.ListId == second.Id && publishes == 2,
+            "warm envelope did not use the Direct publisher");
+        Require(await dispatcher.Accept(Guid.NewGuid(), next)! == DirectShellOutcome.Unknown &&
+            service.ReadStatus().RecoveryRequired &&
+            await dispatcher.Accept(Guid.NewGuid(), next)! == DirectShellOutcome.Unknown && publishes == 3,
+            "unknown Direct outcome did not preserve the journal or stop replay");
+        Console.WriteLine("PASS: GeneralShellTest startup, Direct publisher and warm/cold dispatcher (Fake publisher)");
+    }
+
     private static async Task CheckTestGuestBoundary(string settingsPath, string journal, string ownerPath,
         string owner, string settings, JumpListDefinition definition)
     {
         var metadata = typeof(GeneralShellSetup).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>();
         string sid = metadata.Single(attribute => attribute.Key == "GeneralShellTestGuestSid").Value!;
-        int allowedSession = int.Parse(metadata.Single(attribute => attribute.Key == "GeneralShellTestGuestSessionId").Value!,
-            System.Globalization.CultureInfo.InvariantCulture);
-        int otherSession = allowedSession == int.MaxValue ? 1 : allowedSession + 1;
-        Require(GeneralShellSetup.MatchesTestGuest(sid, allowedSession), "matching SID and SessionId refused");
-        Require(!GeneralShellSetup.MatchesTestGuest(sid, 0), "session 0 accepted");
+        string session = metadata.Single(attribute => attribute.Key == "GeneralShellTestGuestSessionId").Value!;
+        if (string.IsNullOrEmpty(sid) && string.IsNullOrEmpty(session))
+            Require(!GeneralShellSetup.MatchesTestGuest("fixture-sid", 1), "unbound build accepted a guest");
+        const string fixtureSid = "fixture-sid";
+        const string fixtureSession = "2";
+        const int allowedSession = 2, otherSession = 3;
+        Require(GeneralShellSetup.MatchesTestGuest(fixtureSid, allowedSession, fixtureSid, fixtureSession),
+            "matching SID and SessionId refused");
+        Require(!GeneralShellSetup.MatchesTestGuest(fixtureSid, 0, fixtureSid, fixtureSession), "session 0 accepted");
         foreach (var invalid in new[] { null, "", "0", "-1", "abc", "2147483648" })
-            Require(!GeneralShellSetup.MatchesTestGuest(sid, allowedSession, sid, invalid), "invalid SessionId metadata accepted");
+            Require(!GeneralShellSetup.MatchesTestGuest(fixtureSid, allowedSession, fixtureSid, invalid), "invalid SessionId metadata accepted");
         Require(ShellProfile.ParseCommand(["--session-id", allowedSession.ToString()]) is null &&
             ShellProfile.ParseCommand(["--shell-vm"]) is null, "startup argument accepted a Shell gate override");
 
         const string pending = "pre-existing journal";
-        foreach (var (observedSid, observedSession) in new[] { (sid, otherSession), (sid + "-1", allowedSession) })
+        foreach (var (observedSid, observedSession) in new[] { (fixtureSid, otherSession), (fixtureSid + "-1", allowedSession) })
         {
             var denied = new ShellSession(settingsPath, () => throw new Exception("guest mismatch reached setup"),
                 () =>
                 {
-                    if (!GeneralShellSetup.MatchesTestGuest(observedSid, observedSession))
+                    if (!GeneralShellSetup.MatchesTestGuest(observedSid, observedSession, fixtureSid, fixtureSession))
                         throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
                 },
                 () => throw new Exception("guest mismatch reached publisher"));
+            await Refused(() => Task.Run(denied.CheckTestStartup), ShellRefusal.OperationNotPermitted);
             await Refused(() => denied.ExecuteAsync(definition, true), ShellRefusal.OperationNotPermitted);
-            Require(!File.Exists(journal), "guest mismatch created journal");
+            string state = Path.Combine(Path.GetDirectoryName(journal)!, "direct-publication.json");
+            Require(denied.CreateDirectService("fixture").Apply(Guid.NewGuid()) == DirectShellOutcome.Busy &&
+                !File.Exists(journal) && !File.Exists(state), "guest mismatch created a journal");
 
             File.WriteAllText(journal, pending);
             await Refused(() => denied.ExecuteAsync(definition, true), ShellRefusal.OperationNotPermitted);
@@ -299,7 +378,7 @@ internal static class GeneralShellTestChecks
                 File.ReadAllText(ownerPath) == owner, "guest mismatch changed existing data");
             File.Delete(journal);
         }
-        Console.WriteLine("PASS: embedded SID and SessionId match; mismatches refuse before publisher or journal creation");
+        Console.WriteLine("PASS: startup and direct publication refuse mismatched SID or SessionId before publisher or journal creation");
     }
 
 #endif
@@ -316,7 +395,7 @@ internal static class GeneralShellTestChecks
         throw new Exception("Expected refusal: " + expected);
     }
 
-    private sealed class FakePublisher : IJumpListPublisher
+    private sealed class FakePublisher(Func<JumpListDefinition, JumpListApplyResult>? completePlanned = null) : IJumpListPublisher
     {
         internal static JumpListApplyResult Applied => new() { Status = JumpListApplyStatus.Success, ShellState = JumpListShellState.Applied };
         private readonly TaskCompletionSource<JumpListApplyResult> apply = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -327,13 +406,21 @@ internal static class GeneralShellTestChecks
         public JumpListPublisherState State => shutdown.Task.IsCompletedSuccessfully && shutdown.Task.Result.Completed
             ? JumpListPublisherState.Stopped : JumpListPublisherState.Running;
         public Task<JumpListApplyResult> ApplyPlannedAsync(JumpListDefinition candidates, JumpListPlanner planner,
-            CancellationToken cancellationToken = default) =>
-            ApplyAsync(planner(new()
+            CancellationToken cancellationToken = default)
+        {
+            var plan = planner(new()
             {
                 BeginListSlots = 20,
                 Phase = JumpListPlanPhase.Initial,
                 ExcludedDestinationKeys = candidates.RemovedDestinationTracking?.ExcludedDestinationKeys.ToArray() ?? []
-            })!, cancellationToken);
+            })!;
+            if (completePlanned is not null)
+            {
+                CompleteApply(completePlanned(plan));
+                CompleteShutdown();
+            }
+            return ApplyAsync(plan, cancellationToken);
+        }
 
         public Task<JumpListApplyResult> ApplyAsync(JumpListDefinition definition, CancellationToken cancellationToken = default)
         {

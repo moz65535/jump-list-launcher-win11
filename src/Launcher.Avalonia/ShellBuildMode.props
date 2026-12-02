@@ -17,6 +17,11 @@
     <AssemblyMetadata Include="GeneralShellTestGuestSid" Value="$(GeneralShellTestGuestSid)" />
     <AssemblyMetadata Include="GeneralShellTestGuestSessionId" Value="$(GeneralShellTestGuestSessionId)" />
   </ItemGroup>
+  <Target Name="RequireBoundGeneralShellTestPublish" BeforeTargets="PrepareForPublish"
+          Condition="'$(LauncherShellMode)' == 'GeneralShellTest'">
+    <Error Condition="'$(GeneralShellTestGuestSid)' == '' or '$(GeneralShellTestGuestSessionId)' == ''"
+           Text="Publishing GeneralShellTest requires the approved guest SID and interactive SessionId." />
+  </Target>
   <Target Name="ValidateLauncherShellMode">
     <Error Condition="'$(GeneralShellTestAllowDelete)' != '' and ('$(LauncherShellMode)' != 'GeneralShellTest' or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(GeneralShellTestAllowDelete)', '\A(true|false)\z')))"
            Text="GeneralShellTestAllowDelete must be true or false and is only valid in GeneralShellTest." />
@@ -26,9 +31,9 @@
            Text="GeneralShellTestGuestSid is only valid in GeneralShellTest." />
     <Error Condition="'$(LauncherShellMode)' != 'GeneralShellTest' and '$(GeneralShellTestGuestSessionId)' != ''"
            Text="GeneralShellTestGuestSessionId is only valid in GeneralShellTest." />
-    <Error Condition="'$(LauncherShellMode)' == 'GeneralShellTest' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(GeneralShellTestGuestSessionId)', '\A[1-9][0-9]{0,9}\z'))"
+    <Error Condition="'$(LauncherShellMode)' == 'GeneralShellTest' and ('$(GeneralShellTestGuestSid)' != '' or '$(GeneralShellTestGuestSessionId)' != '') and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(GeneralShellTestGuestSessionId)', '\A[1-9][0-9]{0,9}\z'))"
            Text="GeneralShellTestGuestSessionId is required and must be a positive decimal Int32 without leading zeros." />
-    <Error Condition="'$(LauncherShellMode)' == 'GeneralShellTest' and '$(GeneralShellTestGuestSessionId)' &gt; '2147483647'"
+    <Error Condition="'$(LauncherShellMode)' == 'GeneralShellTest' and '$(GeneralShellTestGuestSessionId)' != '' and '$(GeneralShellTestGuestSessionId)' &gt; '2147483647'"
            Text="GeneralShellTestGuestSessionId must not exceed 2147483647." />
     <Error Condition="'$(GeneralShellTestGuestSid)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(GeneralShellTestGuestSid)', '\AS-1-5-21(-[0-9]{1,10}){4}\z'))"
            Text="GeneralShellTestGuestSid must be a local guest account SID." />

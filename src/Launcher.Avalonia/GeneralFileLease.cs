@@ -118,6 +118,22 @@ internal sealed class GeneralFileLease : IDisposable
     }
 #endif
 
+#if LAUNCHER_GENERAL_SHELL_TEST
+    // Attribute inspection can run while the active instance owns the operation lock.
+    internal GeneralLockBinding InspectOperation(string settingsPath)
+    {
+        string directory = StateDirectory(settingsPath);
+        var parent = Hold(directory, directory: true);
+        string path = Path.Combine(directory, "operation.lock");
+        using var probe = GeneralShellSetup.OpenIdentity(path, directory: false,
+            FileShare.ReadWrite | FileShare.Delete, metadataOnly: true);
+        var file = GeneralShellSetup.Identify(probe, path, directory: false, hash: false);
+        if (file.Volume != parent.Volume)
+            throw new ShellRefusedException(ShellRefusal.SetupMismatch);
+        return new(parent, file);
+    }
+#endif
+
     internal GeneralLockBinding AcquireOperation(string settingsPath)
     {
         string directory = StateDirectory(settingsPath);

@@ -80,6 +80,32 @@ internal static class Program
             return;
         }
 
+#if LAUNCHER_GENERAL_SHELL_TEST
+        var shellSession = new ShellSession();
+        bool TestStartAllowed()
+        {
+            try { shellSession.CheckTestStartup(); return true; }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"GeneralShellTest startup refused: {ex.GetType().Name}");
+                return false;
+            }
+        }
+
+        try
+        {
+            if (!GeneralShellSetup.IsTestGuest()) { Environment.ExitCode = 1; return; }
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"GeneralShellTest environment refused: {ex.GetType().Name}");
+            Environment.ExitCode = 1;
+            return;
+        }
+        InitializeShellIdentity();
+        if (!TestStartAllowed()) { Environment.ExitCode = 1; return; }
+#endif
+
         string instance = ShellProfile.IpcPrefix + ".Instance." + sid + "." + session;
 #if LAUNCHER_UI_REVIEW
         instance += "." + SlotReviewId;
@@ -88,6 +114,9 @@ internal static class Program
         var request = Guid.NewGuid();
         if (!owner)
         {
+#if LAUNCHER_GENERAL_SHELL_TEST
+            if (!TestStartAllowed()) { Environment.ExitCode = 1; return; }
+#endif
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
             var receipt = AppIpc.SendDirectAsync(pipe, request, command, timeout.Token).GetAwaiter().GetResult();
             Trace.WriteLine($"Direct command IPC receipt: {receipt}");
@@ -100,10 +129,16 @@ internal static class Program
         }
         try
         {
+#if LAUNCHER_GENERAL_SHELL_TEST
+            if (!TestStartAllowed()) { Environment.ExitCode = 1; return; }
+#else
             InitializeShellIdentity();
+#endif
             var store = new DirectJumpListStore(Path.Combine(directory, DirectJumpListStore.FileName));
             string appId = ShellProfile.AppId ?? ShellProfile.IpcPrefix;
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL_SHELL_TEST
+            var service = shellSession.CreateDirectService(scope, message => Trace.WriteLine(message));
+#elif LAUNCHER_GENERAL
             var service = new ShellSession().CreateDirectService(scope, message => Trace.WriteLine(message));
 #elif LAUNCHER_DEVELOPMENT_VM
             var service = new ShellSession().CreateDirectService(store, scope, message => Trace.WriteLine(message));
@@ -123,12 +158,29 @@ internal static class Program
                     });
             }
 
+#if LAUNCHER_GENERAL_SHELL_TEST
+            var dispatcher = new DirectCommandDispatcher(service, item =>
+            {
+                shellSession.CheckTestStartup();
+                ItemLauncher.Start(item);
+            }, Activate);
+#else
             var dispatcher = new DirectCommandDispatcher(service, review ? _ => throw new InvalidOperationException() : ItemLauncher.Start, Activate);
+#endif
             var initial = command == "--activate" ? dispatcher.Accept(request, command) :
                 ColdCommand.RunDirectAsync(command, request, dispatcher);
             if (initial is null) { Environment.ExitCode = 2; return; }
 
-            AppIpc OpenIpc() => new(pipe, action => action(), _ => Activate(), envelope =>
+            AppIpc OpenIpc() => new(pipe, action => action(), _ =>
+            {
+#if LAUNCHER_GENERAL_SHELL_TEST
+                if (!TestStartAllowed()) return;
+#endif
+                Activate();
+            }, envelope =>
+#if LAUNCHER_GENERAL_SHELL_TEST
+                TestStartAllowed() &&
+#endif
                 (!review || (DirectCommandDispatcher.TryReadEnvelope(envelope, out _, out var verb) && verb == "--activate")) &&
                 dispatcher.AcceptEnvelope(envelope));
             var ipc = OpenIpc();
@@ -160,6 +212,9 @@ internal static class Program
                             new(Path.Combine(slotDirectory, "slot-registry.json"), sid));
 #endif
                         var editor = new DirectEditorWindow(store, service, appId, scope, review, slots, selectSlotScenario);
+#if LAUNCHER_GENERAL_SHELL_TEST
+                        editor.RequireTestEligibility = shellSession.CheckTestStartup;
+#endif
                         Volatile.Write(ref window, editor);
                         return editor;
                     })).UsePlatformDetect().StartWithClassicDesktopLifetime([]);

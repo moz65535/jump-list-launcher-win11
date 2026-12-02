@@ -128,6 +128,72 @@ internal sealed class ShellSession
     }
 
 #if LAUNCHER_GENERAL_SHELL_TEST
+    internal void CheckTestStartup()
+    {
+        requireUser();
+        using var lease = new GeneralFileLease();
+        GeneralFileLease.RequireNoDeployment(settingsPath);
+        var binding = lease.InspectOperation(settingsPath);
+        var setup = HoldGeneralTargets(lease);
+        _ = CheckGeneralConditions(setup, binding, delete: false);
+        VerifyGeneral(lease);
+        if (!binding.Matches(lease.InspectOperation(settingsPath)))
+            throw new ShellRefusedException(ShellRefusal.SetupMismatch);
+    }
+
+    internal DirectShellService CreateDirectService(string scope, Action<string>? log = null)
+    {
+        var directory = Path.GetDirectoryName(settingsPath)!;
+        return new(new(Path.Combine(directory, DirectJumpListStore.FileName)),
+            Path.Combine(directory, "shell", "direct-publication.json"), ShellProfile.AppId,
+            Environment.ProcessPath ?? "", scope, (plan, record, cancellation) =>
+            {
+                // The service holds the verified operation lease for the full transaction.
+                var verify = requireDirectContext ?? throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
+                verify();
+                var receipt = PublishDirect(plan, candidate =>
+                {
+                    verify();
+                    record(candidate);
+                }, cancellation, Path.Combine(directory, "DirectIconCache"), verify, log);
+                verify();
+                return receipt;
+            }, WithTestDirectOperation, log, simulated: false);
+    }
+
+    private Action? requireDirectContext;
+
+    private DirectShellOutcome WithTestDirectOperation(Func<DirectShellOutcome> action)
+    {
+        if (!OperationLock.Wait(0)) throw new ShellRefusedException(ShellRefusal.ExistingOperationPending);
+        try
+        {
+            requireUser();
+            using var lease = new GeneralFileLease();
+            var binding = lease.AcquireOperation(settingsPath);
+            GeneralFileLease.RequireNoDeployment(settingsPath);
+            var setup = HoldGeneralTargets(lease);
+            var owner = CheckGeneralConditions(setup, binding, delete: false);
+            void VerifyTargets()
+            {
+                requireUser();
+                GeneralFileLease.RequireNoDeployment(settingsPath);
+                VerifyGeneral(lease);
+                if (!setup.Matches(InspectSetup()) || owner != history.RequireOwner(setup, binding))
+                    throw new ShellRefusedException(ShellRefusal.StateUnknown);
+            }
+
+            VerifyTargets();
+            requireDirectContext = VerifyTargets;
+            return action();
+        }
+        finally
+        {
+            requireDirectContext = null;
+            OperationLock.Release();
+        }
+    }
+
     private (GeneralShellSetup Setup, GeneralShellOwner Owner) InspectGeneral(bool delete)
     {
         CheckDeleteMode(delete);
@@ -430,7 +496,7 @@ internal sealed class ShellSession
     }
 #endif
 
-#if LAUNCHER_DEVELOPMENT_VM || (LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST)
+#if LAUNCHER_DEVELOPMENT_VM || LAUNCHER_GENERAL
     private DirectShellReceipt PublishDirect(DirectShellPlan plan, Action<DirectShellPlan> recordCandidate,
         CancellationToken cancellation, string iconDirectory, Action requireContext, Action<string>? log)
     {
