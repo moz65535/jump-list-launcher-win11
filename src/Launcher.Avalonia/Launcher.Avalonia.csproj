@@ -9,8 +9,8 @@
     <CopyDebugSymbolFilesFromPackages>false</CopyDebugSymbolFilesFromPackages>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
     <PackageReference Include="ShellInterop.Core" Version="0.2.0-preview.2" />
     <PackageReference Include="ShellInterop.JumpList" Version="0.2.0-preview.4" />
     <None Remove="VmGate.local.json" />
