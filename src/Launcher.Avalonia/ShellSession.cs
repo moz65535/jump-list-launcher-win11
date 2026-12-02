@@ -504,12 +504,16 @@ internal sealed class ShellSession
             !LinksMatchExecutable(plan.Normal, Environment.ProcessPath))
             return new(DirectShellOutcome.Skipped);
 
-        var definition = ShellUpdates.WithItemIcons(plan.Normal, plan.Icons, iconDirectory);
-        var decorated = plan with
+        var decorated = plan;
+        if (!plan.Replay)
         {
-            Normal = definition,
-            Alternative = JumpListDefinition.FromEntries(definition.AppUserModelId, definition.PrivacyFallbackEntries!)
-        };
+            var definition = ShellUpdates.WithItemIcons(plan.Normal, plan.Icons, iconDirectory);
+            decorated = plan with
+            {
+                Normal = definition,
+                Alternative = JumpListDefinition.FromEntries(definition.AppUserModelId, definition.PrivacyFallbackEntries!)
+            };
+        }
         requireContext();
         if (cancellation.IsCancellationRequested) return new(DirectShellOutcome.Unchanged);
         using var publisher = factory();
@@ -559,15 +563,19 @@ internal sealed class ShellSession
                 JumpListDisplayMode.CategoryAndTasks when adopted.Normal.Categories.Count > 0 => adopted.Normal,
                 _ => null
             };
-            if (definition is null || tasks.Count != definition.Entries.Count ||
-                !tasks.Zip(definition.Entries).All(pair => pair.Second is { } expected &&
-                    pair.First.IsSeparator == expected.IsSeparator && pair.First.Key == expected.Key &&
-                    pair.First.Task == expected.Task))
+            if (definition is null)
                 return new(DirectShellOutcome.Unknown, ShellPhase: phase, BeginListSlots: slots);
 
-            var outcome = result.EffectiveDisplayMode == JumpListDisplayMode.TasksFallback
-                ? DirectShellOutcome.Alternative : DirectShellOutcome.Normal;
-            return new(outcome, DirectShellProjection.Describe(definition, tasks), ShellPhase: phase, BeginListSlots: slots);
+            bool alternative = result.EffectiveDisplayMode == JumpListDisplayMode.TasksFallback ||
+                adopted.Normal.ApplyTaskEntryExclusion;
+            var effective = DirectShellProjection.Describe(definition, tasks);
+            if (!DirectShellProjection.MatchesEffective(DirectShellProjection.Describe(definition), effective,
+                adopted.Normal.RemovedDestinationTracking!,
+                allowExcludedTasks: adopted.Replay && alternative))
+                return new(DirectShellOutcome.Unknown, ShellPhase: phase, BeginListSlots: slots);
+
+            var outcome = alternative ? DirectShellOutcome.Alternative : DirectShellOutcome.Normal;
+            return new(outcome, effective, ShellPhase: phase, BeginListSlots: slots);
         }
         if (result.CommittedTasks is not null)
             return new(DirectShellOutcome.Unknown, ShellPhase: phase, BeginListSlots: slots);

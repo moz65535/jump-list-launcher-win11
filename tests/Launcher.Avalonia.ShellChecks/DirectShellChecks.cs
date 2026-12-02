@@ -22,6 +22,7 @@ internal static partial class DirectShellChecks
         string appId = "Fixtures.Direct";
         string executable = Path.Combine(root, "launcher.exe");
         File.WriteAllBytes(executable, []);
+        CheckSnapshots(root, scope, executable, appId);
         string statePath = Path.Combine(root, "direct-shell.json");
         var store = new DirectJumpListStore(Path.Combine(root, DirectJumpListStore.FileName));
         var task = OwnedLink.Create("Task", executable) with { Arguments = "one" };
@@ -186,6 +187,13 @@ internal static partial class DirectShellChecks
             reopened.ReadStatus().LastSuccess?.Operation == previous?.Operation, "old success retained with unknown state");
         Require(reopened.Apply(list.Id, recover: true) == DirectShellOutcome.Normal, "recover after state write failure");
 
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<DirectShellDocument>(File.ReadAllText(statePath))!;
+        File.WriteAllText(statePath, System.Text.Json.JsonSerializer.Serialize(legacy with
+        {
+            Success = legacy.Success! with { Snapshot = null }
+        }));
+        Require(reopened.ReadReplaySnapshot() is null, "legacy publication has no snapshot");
+
         var changed = list with { Tasks = new([task with { Name = "Updated" }]) };
         var edit = store.Save(saved.Settings with { JumpLists = [changed] }, saved.Revision);
         int syncs = 0;
@@ -193,7 +201,136 @@ internal static partial class DirectShellChecks
         Require(reopened.AfterSave(saved, edit) == DirectShellOutcome.Normal &&
             reopened.AfterSave(saved, edit) == DirectShellOutcome.Skipped && syncs == 1,
             "auto sync requires a saved projection change and deduplicates the revision");
-        Require(reopened.ReadStatus().LastSuccess?.Revision == edit.Snapshot?.Revision, "actual revision recorded");
+        var firstAuto = reopened.ReadReplaySnapshot();
+        Require(firstAuto?.Revision == edit.Snapshot?.Revision, "first snapshot is acquired by auto sync");
+        var secondEdit = store.Save(saved.Settings, edit.Snapshot!.Revision);
+        Require(reopened.AfterSave(edit.Snapshot, secondEdit) == DirectShellOutcome.Normal &&
+            reopened.ReadReplaySnapshot()?.Operation != firstAuto?.Operation && syncs == 2,
+            "subsequent auto sync updates the latest snapshot");
+        var unchangedProjection = store.Save(saved.Settings with { JumpLists = [list with { Name = "Renamed list" }] },
+            secondEdit.Snapshot!.Revision);
+        var secondAuto = reopened.ReadReplaySnapshot();
+        Require(reopened.AfterSave(secondEdit.Snapshot, unchangedProjection) == DirectShellOutcome.Skipped &&
+            reopened.ReadReplaySnapshot() == secondAuto && syncs == 2,
+            "unrelated save leaves confirmed snapshot intact");
+    }
+
+    private static void CheckSnapshots(string root, string scope, string executable, string appId)
+    {
+        var item = OwnedLink.Create("Saved destination", executable) with { Arguments = "saved args" };
+        var list = OwnedJumpList.Create("Snapshot") with
+        {
+            Categories = [OwnedCategory.Create("Category") with { Items = [item] }]
+        };
+        var store = new DirectJumpListStore(Path.Combine(root, "snapshot-settings.json"));
+        string path = Path.Combine(root, "snapshot-state.json");
+        var saved = store.Save(new([list], AutoShellSync: true), null).Snapshot!;
+        int applies = 0, replayAttempts = 0;
+        bool fallback = false, remove = false, fail = false;
+        var service = new DirectShellService(store, path, appId, executable, scope, (plan, record, token) =>
+        {
+            using var fake = new PlannedPublisher((definition, planner) =>
+            {
+                applies++;
+                var tracking = definition.RemovedDestinationTracking!;
+                if (plan.Replay && definition.ApplyTaskEntryExclusion)
+                {
+                    replayAttempts++;
+                    Require(definition.ApplyTaskEntryExclusion && definition.Categories.Count == 0,
+                        "saved alternative replay uses opt-in on ordinary entries");
+                    var match = tracking.MatchOnly.Single(m => m.Key == plan.RemovalIds.Single().Key);
+                    if (remove && replayAttempts == 1)
+                        return new()
+                        {
+                            Status = JumpListApplyStatus.RemovedDestinationsPending,
+                            ShellState = JumpListShellState.Unchanged,
+                            RemovedDestinations = [new(match.Key, RemovedDestinationKind.Matched,
+                                MatchConfidence.Exact, false, match.ApplicationPath, match.Arguments)]
+                        };
+                    Require(!remove || tracking.ExcludedDestinationKeys.Contains(match.Key) &&
+                        File.ReadAllText(path).Contains(item.Id.ToString("N"), StringComparison.Ordinal),
+                        "removal is persisted before replay retry");
+                }
+                else Require(!definition.ApplyTaskEntryExclusion, "ordinary publication preserves library default");
+                var accepted = planner(new()
+                {
+                    BeginListSlots = 2,
+                    Phase = JumpListPlanPhase.Initial,
+                    ExcludedDestinationKeys = tracking.ExcludedDestinationKeys
+                })!;
+                if (fail)
+                    return new() { Status = JumpListApplyStatus.CommitFailed, ShellState = JumpListShellState.Unknown };
+                var entries = fallback && !plan.Replay ? accepted.PrivacyFallbackEntries! : accepted.Entries;
+                // Fake the package's commits: this fixture has a single destination followed by a separator.
+                if (plan.Replay && remove) entries = entries.Skip(2).ToArray();
+                return new()
+                {
+                    Status = JumpListApplyStatus.Success, ShellState = JumpListShellState.Applied,
+                    EffectiveDisplayMode = definition.ApplyTaskEntryExclusion ? JumpListDisplayMode.TasksOnly :
+                        fallback ? JumpListDisplayMode.TasksFallback : JumpListDisplayMode.CategoryAndTasks,
+                    CommittedTasks = entries.Select(entry => entry!).ToArray()
+                };
+            });
+            return ShellSession.ApplyDirect(fake, plan, record, token);
+        }, action => action());
+        Require(service.ReadReplaySnapshot() is null && applies == 0, "missing snapshot does not publish");
+        var named = list with { Categories = [list.Categories[0] with { Name = "Edited category" }] };
+        var edit = store.Save(saved.Settings with { JumpLists = [named] }, saved.Revision);
+        Require(service.AfterSave(saved, edit) == DirectShellOutcome.Skipped && applies == 0,
+            "no active list means no auto publication");
+        Require(service.Apply(list.Id) == DirectShellOutcome.Normal, "normal snapshot created");
+        var normal = service.ReadReplaySnapshot()!;
+        var normalEntry = service.ReadStatus().LastSuccess!.Effective[1].Entries[0]!;
+        Require(normalEntry.ApplicationPath == executable && normalEntry.Key is not null &&
+            service.Resolve(normalEntry.Arguments)?.Arguments == "saved args", "category identity and launch preserved");
+        Require(service.Replay(normal) == new DirectReplayResult(DirectShellOutcome.Normal, true),
+            "normal replay preserves the committed category and tasks");
+
+        fallback = true;
+        var reverted = store.Save(saved.Settings, edit.Snapshot!.Revision);
+        Require(service.AfterSave(edit.Snapshot, reverted) == DirectShellOutcome.Alternative,
+            "auto publication replaces the confirmed snapshot");
+        var alternative = service.ReadReplaySnapshot()!;
+        var entries = service.ReadStatus().LastSuccess!.Effective[0].Entries;
+        Require(alternative.Operation != normal.Operation && entries[0]?.Key == normalEntry.Key &&
+            entries[1] is null && entries[0]?.ApplicationPath == executable,
+            "committed fallback has its original key, order and link");
+        Require(service.Replay(normal).Outcome == DirectShellOutcome.Rejected, "stale reference refused");
+        Require(service.Replay(alternative with { Scope = Guid.NewGuid().ToString("N") }).Outcome ==
+            DirectShellOutcome.Rejected, "scope mismatch refused");
+
+        var off = store.Save(reverted.Snapshot!.Settings with { AutoShellSync = false, JumpLists = [named] },
+            reverted.Snapshot.Revision);
+        Require(service.AfterSave(reverted.Snapshot, off) == DirectShellOutcome.Skipped &&
+            service.ReadReplaySnapshot() == alternative && applies == 3, "save with sync off leaves snapshot alone");
+        var exact = service.Replay(alternative);
+        Require(exact == new DirectReplayResult(DirectShellOutcome.Alternative, true),
+            "edited settings do not affect replay");
+        remove = true;
+        replayAttempts = 0;
+        var adjusted = service.Replay(service.ReadReplaySnapshot()!);
+        Require(adjusted == new DirectReplayResult(DirectShellOutcome.Alternative, false) &&
+            replayAttempts == 2 && service.ReadStatus().LastSuccess!.Effective[0].Entries.All(entry => entry?.Key is null),
+            "removal retry publishes only surviving entries and reports changed result");
+
+        var valid = File.ReadAllText(path);
+        var reference = service.ReadReplaySnapshot()!;
+        var document = System.Text.Json.JsonSerializer.Deserialize<DirectShellDocument>(valid)!;
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(document with
+        {
+            Success = document.Success! with { Snapshot = null }
+        }));
+        Require(service.ReadStatus().LastSuccess is not null && service.ReadReplaySnapshot() is null &&
+            service.Replay(reference).Outcome == DirectShellOutcome.Rejected, "old history is display-only");
+        File.WriteAllText(path, valid.Replace(document.Success!.Snapshot!.Integrity, "broken"));
+        Require(service.ReadReplaySnapshot() is null && service.Replay(reference).Outcome == DirectShellOutcome.Rejected,
+            "corrupt snapshot is rejected");
+        File.WriteAllText(path, valid);
+        remove = false;
+        fail = true;
+        Require(service.Replay(reference).Outcome == DirectShellOutcome.Unknown &&
+            service.ReadStatus().RecoveryRequired && service.ReadStatus().LastSuccess?.Operation == reference.Operation,
+            "uncertain shell outcome keeps journal and prior snapshot");
     }
 
     private static void CheckPlannedPublication(string root, string scope, string executable, string appId)

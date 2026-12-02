@@ -2,7 +2,7 @@
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework></PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ShellInterop.Core" Version="0.2.0-preview.2" />
-    <PackageReference Include="ShellInterop.JumpList" Version="0.2.0-preview.3" />
+    <PackageReference Include="ShellInterop.JumpList" Version="0.2.0-preview.4" />
     <Compile Include="..\..\src\Launcher.Avalonia\Settings.cs" Link="Settings.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectEditTransfer.cs" Link="DirectEditTransfer.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectJumpListSettings.cs" Link="DirectJumpListSettings.cs" />

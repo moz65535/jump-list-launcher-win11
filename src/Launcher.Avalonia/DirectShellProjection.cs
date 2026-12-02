@@ -22,9 +22,18 @@ internal sealed record DirectLaunch(string Target, string Arguments, string Work
 
 internal sealed record DirectShellPlan(Guid ListId, string Revision, JumpListDefinition Normal,
     JumpListDefinition Alternative, IReadOnlyDictionary<string, DirectLaunch> Launches, IReadOnlyDictionary<string, string> RemovalIds,
-    IReadOnlyDictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon, string? AppsFolderAumid)> Icons);
+    IReadOnlyDictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon, string? AppsFolderAumid)> Icons,
+    bool Replay = false);
 
-internal sealed record DirectPublishedEntry(string Title, string Arguments, string? IconPath, int IconIndex);
+internal sealed record DirectPublishedEntry(string Title, string Arguments, string? IconPath, int IconIndex,
+    string? ApplicationPath = null, string? Key = null, string? Description = null, string? WorkingDirectory = null)
+{
+    internal JumpTaskDefinition ToTask() => new()
+    {
+        Title = Title, Arguments = Arguments, ApplicationPath = ApplicationPath!, IconResourcePath = IconPath!,
+        IconResourceIndex = IconIndex, Description = Description, WorkingDirectory = WorkingDirectory
+    };
+}
 internal sealed record DirectPublishedBlock(string? Category, DirectPublishedEntry?[] Entries);
 
 internal static class DirectShellProjection
@@ -59,7 +68,6 @@ internal static class DirectShellProjection
             return Task(link.Name, arguments);
         }
 
-        string MatchKey(string arguments) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(arguments)));
         var removalIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var activeArguments = new HashSet<string>(StringComparer.Ordinal);
         JumpDestinationDefinition Destination(OwnedLink item)
@@ -111,16 +119,38 @@ internal static class DirectShellProjection
         return new(id, saved.Revision, normal.WithPrivacyFallbackEntries(alternative.Entries), alternative, launches, removalIds, icons);
     }
 
+    internal static string MatchKey(string arguments) =>
+        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(arguments)));
+
     internal static DirectPublishedBlock[] Describe(JumpListDefinition definition, IReadOnlyList<JumpListEntry?>? tasks = null)
     {
-        static DirectPublishedEntry Entry(JumpTaskDefinition link) =>
-            new(link.Title!, link.Arguments!, link.IconResourcePath, link.IconResourceIndex);
+        static DirectPublishedEntry Entry(JumpTaskDefinition link, string? key) =>
+            new(link.Title, link.Arguments, link.IconResourcePath, link.IconResourceIndex,
+                link.ApplicationPath, key, link.Description, link.WorkingDirectory);
 
         return [
-            new(null, (tasks ?? definition.Entries).Select(entry => entry?.Task is { } task ? Entry(task) : null).ToArray()),
+            new(null, (tasks ?? definition.Entries).Select(entry => entry?.Task is { } task ? Entry(task, entry.Key) : null).ToArray()),
             .. definition.Categories.Select(category => new DirectPublishedBlock(category!.Name,
-                category.Destinations.Select(destination => Entry(destination.Link)).ToArray()))
+                category.Destinations.Select(destination => Entry(destination.Link, destination.Key)).ToArray()))
         ];
+    }
+
+    internal static bool SameBlocks(DirectPublishedBlock[] expected, DirectPublishedBlock[] actual) =>
+        expected.Length == actual.Length && expected.Zip(actual).All(pair =>
+            pair.First.Category == pair.Second.Category && pair.First.Entries.SequenceEqual(pair.Second.Entries));
+
+    internal static bool MatchesEffective(DirectPublishedBlock[] expected, DirectPublishedBlock[] actual,
+        JumpRemovedDestinationTracking tracking, bool allowExcludedTasks)
+    {
+        if (!allowExcludedTasks) return SameBlocks(expected, actual);
+        if (expected is not [{ Category: null } planned] || actual is not [{ Category: null } committed])
+            return false;
+
+        // Compare surviving links. ShellInterop owns separator normalization and the
+        // committed sequence (including separators) is persisted as returned.
+        return planned.Entries.OfType<DirectPublishedEntry>()
+            .Where(entry => entry.Key is null || !tracking.ExcludedDestinationKeys.Contains(entry.Key))
+            .SequenceEqual(committed.Entries.OfType<DirectPublishedEntry>());
     }
 
     private static JumpListEntry[] Normalize(IEnumerable<JumpListEntry> entries)

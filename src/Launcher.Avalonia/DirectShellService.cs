@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ShellInterop.Core.JumpLists;
@@ -12,7 +13,10 @@ internal enum DirectShellOutcome
 internal sealed record DirectShellReceipt(DirectShellOutcome Outcome, DirectPublishedBlock[]? Effective = null,
     IReadOnlyList<RemovedDestination>? Removed = null, string? ShellPhase = null, uint? BeginListSlots = null);
 internal sealed record DirectPublication(Guid Operation, Guid ListId, string Revision, DateTimeOffset Time,
-    DirectShellOutcome Outcome, DirectPublishedBlock[] Effective, string[] ExcludedIds, uint? BeginListSlots);
+    DirectShellOutcome Outcome, DirectPublishedBlock[] Effective, string[] ExcludedIds, uint? BeginListSlots, DirectSnapshotData? Snapshot = null, bool? ReplayExact = null);
+internal sealed record DirectSnapshotData(int Schema, DirectPublishedBlock[] PrivacyFallback, string Integrity);
+internal sealed record DirectSnapshotReference(string AppId, string Scope, Guid Operation, Guid ListId, string Revision);
+internal sealed record DirectReplayResult(DirectShellOutcome Outcome, bool? Exact);
 internal sealed record DirectShellCandidate(Guid Operation, Guid ListId, string Revision,
     Dictionary<string, DirectLaunch> Launches, DirectPublishedBlock[] Requested, DirectPublishedBlock[] Alternative);
 internal sealed record DirectShellDocument(int Version, string Scope, string AppId,
@@ -42,6 +46,134 @@ internal sealed class DirectShellService(
 
     internal DirectShellOutcome Apply(Guid listId, bool recover = false) =>
         Execute((state, saved) => ApplyLocked(state, saved, listId, recover, false), $"list={listId:N}");
+
+    // The reference identifies a confirmed record without exposing its mutable JSON arrays.
+    internal DirectSnapshotReference? ReadReplaySnapshot()
+    {
+        try
+        {
+            var state = Read();
+            if (state.Journal is not null || !HasSnapshot(state.Success)) return null;
+            var success = state.Success!;
+            _ = BuildReplay(state, success);
+            return new(appId, scope, success.Operation, success.ListId, success.Revision);
+        }
+        catch (Exception ex) when (IsStorageFailure(ex)) { return null; }
+    }
+
+    internal DirectReplayResult Replay(DirectSnapshotReference reference)
+    {
+        bool? exact = null;
+        var outcome = Execute(state =>
+        {
+            if (state.Journal is not null) return DirectShellOutcome.Unknown;
+            if (reference.AppId != appId || reference.Scope != scope || !HasSnapshot(state.Success) ||
+                state.Success is not { } source || source.Operation != reference.Operation ||
+                source.ListId != reference.ListId || source.Revision != reference.Revision)
+                return DirectShellOutcome.Rejected;
+
+            var result = ApplyLocked(state, null, source.ListId, recover: false, auto: false, replay: source);
+            if (result is DirectShellOutcome.Normal or DirectShellOutcome.Alternative)
+                exact = Read().Success?.ReplayExact;
+            return result;
+        }, "snapshot replay");
+        return new(outcome, exact);
+    }
+
+    private bool HasSnapshot(DirectPublication? publication) =>
+        publication?.Snapshot is { Schema: 1 } snapshot &&
+        snapshot.Integrity == SnapshotIntegrity(publication, snapshot.PrivacyFallback);
+
+    private string SnapshotIntegrity(DirectPublication publication, DirectPublishedBlock[] fallback) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { appId, scope, Publication = publication with { Snapshot = null }, Fallback = fallback }, Json)));
+
+    private DirectShellPlan BuildReplay(DirectShellDocument state, DirectPublication source)
+    {
+        var fallback = source.Snapshot!.PrivacyFallback;
+        if (source.Operation == Guid.Empty || source.ListId == Guid.Empty || string.IsNullOrWhiteSpace(source.Revision) ||
+            source.Outcome is not (DirectShellOutcome.Normal or DirectShellOutcome.Alternative) ||
+            source.Effective is not [{ Category: null }, ..] || fallback is not [{ Category: null }] ||
+            source.Outcome == DirectShellOutcome.Alternative && source.Effective.Length != 1)
+            throw new InvalidDataException("Invalid publication snapshot.");
+
+        var launches = new Dictionary<string, DirectLaunch>(StringComparer.Ordinal);
+        var removalIds = new Dictionary<string, string>(StringComparer.Ordinal);
+        var matches = new Dictionary<string, JumpDestinationMatch>(StringComparer.Ordinal);
+        var excluded = state.Excluded.Concat(source.ExcludedIds).ToHashSet(StringComparer.Ordinal);
+        foreach (var block in source.Effective.Concat(fallback))
+        {
+            foreach (var entry in block.Entries.OfType<DirectPublishedEntry>())
+            {
+                if (!string.Equals(entry.ApplicationPath, executable, StringComparison.OrdinalIgnoreCase) ||
+                    string.IsNullOrWhiteSpace(entry.IconPath) || string.IsNullOrWhiteSpace(entry.Title) ||
+                    string.IsNullOrWhiteSpace(entry.Arguments))
+                    throw new InvalidDataException("Invalid saved shell link.");
+
+                if (TryReadLink(entry.Arguments, out Guid id))
+                {
+                    if (!state.Launches.TryGetValue(entry.Arguments, out var launch) || launch is null ||
+                        !entry.Arguments.EndsWith(launch.Token(), StringComparison.Ordinal))
+                        throw new InvalidDataException("Missing saved launch information.");
+                    launches[entry.Arguments] = launch;
+                    if (entry.Key is { } key)
+                    {
+                        if (key != DirectShellProjection.MatchKey(entry.Arguments))
+                            throw new InvalidDataException("Invalid saved removal key.");
+                        removalIds[key] = id.ToString("N");
+                        matches[key] = new(key, entry.Arguments, entry.ApplicationPath);
+                    }
+                }
+                else if (entry.Key is not null || !Accepts(entry.Arguments))
+                    throw new InvalidDataException("Invalid saved command.");
+            }
+        }
+
+        // Retain earlier destination identities so a Windows removal can be matched across edits.
+        foreach (var arguments in state.Launches.Keys.Concat(state.Uncertain?.Keys.AsEnumerable() ?? []))
+        {
+            if (!TryReadLink(arguments, out Guid id)) continue;
+            string key = DirectShellProjection.MatchKey(arguments);
+            removalIds.TryAdd(key, id.ToString("N"));
+            matches.TryAdd(key, new(key, arguments, executable));
+        }
+
+        var categories = source.Effective.Skip(1).Select(block => new JumpCategoryDefinition
+        {
+            Name = block.Category ?? throw new InvalidDataException("Missing category name."),
+            Destinations = block.Entries.Select(entry =>
+            {
+                if (entry?.Key is not { } key || !removalIds.ContainsKey(key))
+                    throw new InvalidDataException("Missing destination identity.");
+                return new JumpDestinationDefinition { Key = key, Link = entry.ToTask() };
+            }).Where(dest => !excluded.Contains(removalIds[dest.Key])).ToArray()
+        }).Where(category => category.Destinations.Count > 0).ToArray();
+        var active = categories.SelectMany(category => category.Destinations).Select(dest => dest.Key).ToHashSet();
+        var tracking = new JumpRemovedDestinationTracking
+        {
+            ExcludedDestinationKeys = removalIds.Where(pair => excluded.Contains(pair.Value)).Select(pair => pair.Key).ToArray(),
+            MatchOnly = matches.Values.Where(match => !active.Contains(match.Key)).ToArray()
+        };
+        static JumpListEntry Entry(DirectPublishedEntry? entry) => entry is null ? JumpListEntry.Separator() :
+            entry.Key is { } key ? JumpListEntry.ForKeyedTask(key, entry.ToTask()) : JumpListEntry.ForTask(entry.ToTask());
+
+        if (source.Effective[0].Entries.OfType<DirectPublishedEntry>().Any(entry =>
+            entry.Key is null && TryReadLink(entry.Arguments, out Guid id) && excluded.Contains(id.ToString("N"))))
+            throw new InvalidDataException("An excluded historical destination is now an unkeyed task.");
+
+        var normal = JumpListDefinition.FromEntriesWithCategories(appId,
+            source.Effective[0].Entries.Select(Entry), categories, tracking);
+        var alternative = JumpListDefinition.FromEntries(appId, fallback[0].Entries.Select(Entry));
+        if (source.Outcome == DirectShellOutcome.Alternative)
+            normal = normal.WithTaskEntryExclusion(true);
+        else if (categories.Length > 0)
+            normal = normal.WithPrivacyFallbackEntries(alternative.Entries);
+
+        if (JumpListValidator.Validate(normal).Count != 0)
+            throw new InvalidDataException("Invalid saved jump list.");
+        return new(source.ListId, source.Revision, normal, alternative, launches, removalIds, new Dictionary<string,
+            (string Target, string? ShellName, ItemIcon? CustomIcon, string? AppsFolderAumid)>(), Replay: true);
+    }
 
     internal DirectShellOutcome Navigate(bool next) => Execute((state, saved) =>
     {
@@ -143,18 +275,19 @@ internal sealed class DirectShellService(
     }
 
     private DirectShellOutcome Execute(Func<DirectShellDocument, DirectSettingsSnapshot, DirectShellOutcome> action,
-        string context = "")
+        string context = "") => Execute(state =>
+        {
+            var saved = store.Load();
+            return saved.Status == DirectSettingsStatus.Loaded
+                ? action(state, saved.Snapshot!) : DirectShellOutcome.Rejected;
+        }, context);
+
+    private DirectShellOutcome Execute(Func<DirectShellDocument, DirectShellOutcome> action, string context)
     {
         Log($"requested {context}");
         try
         {
-            var outcome = gate(() =>
-            {
-                var state = Read();
-                var saved = store.Load();
-                return saved.Status == DirectSettingsStatus.Loaded
-                    ? action(state, saved.Snapshot!) : DirectShellOutcome.Rejected;
-            });
+            var outcome = gate(() => action(Read()));
             Log($"request completed result={outcome}");
             return outcome;
         }
@@ -170,21 +303,23 @@ internal sealed class DirectShellService(
         }
     }
 
-    private DirectShellOutcome ApplyLocked(DirectShellDocument state, DirectSettingsSnapshot saved,
-        Guid listId, bool recover, bool auto, Guid? operationId = null)
+    private DirectShellOutcome ApplyLocked(DirectShellDocument state, DirectSettingsSnapshot? saved,
+        Guid listId, bool recover, bool auto, Guid? operationId = null, DirectPublication? replay = null)
     {
         if (state.Journal is not null && !recover) return DirectShellOutcome.Unknown;
         if (stopping.IsCancellationRequested)
             return operationId is null ? DirectShellOutcome.Unchanged : DirectShellOutcome.RemovalPending;
         var operation = operationId ?? Guid.NewGuid();
-        string context = $"operation={operation:N} list={listId:N} revision={saved.Revision}";
+        string context = $"operation={operation:N} list={listId:N} revision={replay?.Revision ?? saved!.Revision}";
         DirectShellPlan plan;
         try
         {
             var history = state.Launches.Keys.Concat(state.Journal?.Launches.Keys.AsEnumerable() ?? [])
                 .Concat(state.Uncertain?.Keys.AsEnumerable() ?? [])
                 .Distinct(StringComparer.Ordinal);
-            plan = DirectShellProjection.Build(saved, listId, appId, executable, scope, state.Excluded, history);
+            plan = replay is null
+                ? DirectShellProjection.Build(saved!, listId, appId, executable, scope, state.Excluded, history)
+                : BuildReplay(state, replay);
             var errors = JumpListValidator.Validate(plan.Normal);
             if (errors.Count > 0)
             {
@@ -250,10 +385,12 @@ internal sealed class DirectShellService(
         var outcome = receipt.Outcome;
         if (outcome is DirectShellOutcome.Normal or DirectShellOutcome.Alternative)
         {
-            var expected = outcome == DirectShellOutcome.Normal ? prepared.Journal!.Requested : prepared.Journal!.Alternative;
-            if (candidateSaveFailed || receipt.Effective is not { } effective || effective.Length != expected.Length ||
-                !effective.Zip(expected).All(pair => pair.First.Category == pair.Second.Category &&
-                    pair.First.Entries.SequenceEqual(pair.Second.Entries)))
+            bool replayTasks = plan.Normal.ApplyTaskEntryExclusion;
+            var expected = outcome == DirectShellOutcome.Normal || replayTasks
+                ? prepared.Journal!.Requested : prepared.Journal!.Alternative;
+            if (candidateSaveFailed || receipt.Effective is not { } effective || !DirectShellProjection.MatchesEffective(expected, effective,
+                    plan.Normal.RemovedDestinationTracking!,
+                    allowExcludedTasks: plan.Replay && outcome == DirectShellOutcome.Alternative))
                 return DirectShellOutcome.Unknown;
 
             var preserved = new Dictionary<string, DirectLaunch>(state.Launches, StringComparer.Ordinal);
@@ -265,9 +402,18 @@ internal sealed class DirectShellService(
             if (state.Journal is { } prior)
                 foreach (var link in prior.Launches)
                     if (!preserved.ContainsKey(link.Key)) uncertain.TryAdd(link.Key, link.Value);
+            var success = new DirectPublication(operation, listId, plan.Revision, DateTimeOffset.UtcNow,
+                outcome, effective, [.. prepared.Excluded], receipt.BeginListSlots,
+                ReplayExact: replay is null ? null : outcome == replay.Outcome &&
+                    DirectShellProjection.SameBlocks(replay.Effective, effective));
+            // Only retain an unused fallback for category replay. Its launch descriptors are
+            // already associated with the normal effective Tasks and destinations.
+            var fallback = outcome == DirectShellOutcome.Alternative
+                ? effective : prepared.Journal!.Alternative;
+            success = success with { Snapshot = new(1, fallback, SnapshotIntegrity(success, fallback)) };
             prepared = prepared with
             {
-                Success = new(operation, listId, plan.Revision, DateTimeOffset.UtcNow, outcome, effective, [.. prepared.Excluded], receipt.BeginListSlots),
+                Success = success,
                 Launches = preserved,
                 Uncertain = uncertain,
                 Journal = null
@@ -312,8 +458,10 @@ internal sealed class DirectShellService(
         }
         if (outcome == DirectShellOutcome.RemovalPending && operationId is null && !stopping.IsCancellationRequested)
         {
+            if (replay is not null)
+                return ApplyLocked(prepared, null, listId, recover, auto, operation, replay);
             var current = store.Load();
-            if (current.Status == DirectSettingsStatus.Loaded && current.Snapshot!.Revision == saved.Revision)
+            if (current.Status == DirectSettingsStatus.Loaded && current.Snapshot!.Revision == saved!.Revision)
                 return ApplyLocked(prepared, saved, listId, recover, auto, operation);
         }
         return outcome;
