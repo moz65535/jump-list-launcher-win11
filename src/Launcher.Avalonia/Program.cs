@@ -10,6 +10,9 @@ using System.Security.Principal;
 namespace Launcher.AvaloniaApp;
 internal static class Program
 {
+#if LAUNCHER_UI_REVIEW
+    private const string SlotReviewId = "APP-30-SLOTS-REGISTRY-UIFIX02";
+#endif
     internal const string IpcName = ShellProfile.IpcPrefix + ".IPC";
     internal static string Pipe => PipeName(WindowsIdentity.GetCurrent().User!.Value, Process.GetCurrentProcess().SessionId);
     private static string PipeName(string sid, int session) => IpcName + "." + sid + "." + session;
@@ -56,16 +59,19 @@ internal static class Program
         using var process = Process.GetCurrentProcess();
         int session = process.SessionId;
 #if LAUNCHER_UI_REVIEW
-        bool review = true;
+        const bool review = true;
+        string profile = "JumpListLauncher.Avalonia." + SlotReviewId;
         if (args is not ([] or ["--ui-review"] or ["--activate"])) { Environment.ExitCode = 2; return; }
 #else
-        bool review = false;
+        const bool review = false;
+        string profile = ShellProfile.SettingsDirectory;
 #endif
-        string profile = review ? "JumpListLauncher.Avalonia.APP-30-EDIT01" : ShellProfile.SettingsDirectory;
         string scope = ShellProfile.DirectScope(profile, sid);
         string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), profile);
         string pipe = PipeName(sid, session);
-        if (review) pipe += ".APP-30-EDIT01";
+#if LAUNCHER_UI_REVIEW
+        pipe += "." + SlotReviewId;
+#endif
         string command = args.Length == 0 || review ? "--activate" : string.Join(' ', args);
         if (command != "--activate" && args is not [DirectShellProjection.RunVerb, _, _, _]
             and not [DirectShellProjection.Previous or DirectShellProjection.Next, _])
@@ -75,7 +81,9 @@ internal static class Program
         }
 
         string instance = ShellProfile.IpcPrefix + ".Instance." + sid + "." + session;
-        if (review) instance += ".APP-30-EDIT01";
+#if LAUNCHER_UI_REVIEW
+        instance += "." + SlotReviewId;
+#endif
         using var mutex = new Mutex(true, @"Local\" + instance, out bool owner);
         var request = Guid.NewGuid();
         if (!owner)
@@ -137,7 +145,21 @@ internal static class Program
                 {
                     AppBuilder.Configure(() => new App(() =>
                     {
-                        var editor = new DirectEditorWindow(store, service, appId, scope, review);
+                        JumpListSlotSettings? slots = null;
+                        Action<int>? selectSlotScenario = null;
+#if LAUNCHER_UI_REVIEW
+                        var fakeRegistry = new ReviewJumpListSlotRegistry(Path.Combine(directory, "fake-slot-user.dword"));
+                        slots = new(fakeRegistry, new(Path.Combine(directory, "slot-registry.json"), sid));
+                        selectSlotScenario = scenario => fakeRegistry.Scenario = scenario;
+#elif (LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST) || LAUNCHER_DEVELOPMENT_VM
+                        // General and Dev can change the same HKCU value, even across sessions.
+                        string slotDirectory = Path.Combine(
+                            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                            "JumpListLauncher.Avalonia.SlotRegistry", sid);
+                        slots = new(new WindowsJumpListSlotRegistry(),
+                            new(Path.Combine(slotDirectory, "slot-registry.json"), sid));
+#endif
+                        var editor = new DirectEditorWindow(store, service, appId, scope, review, slots, selectSlotScenario);
                         Volatile.Write(ref window, editor);
                         return editor;
                     })).UsePlatformDetect().StartWithClassicDesktopLifetime([]);

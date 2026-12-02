@@ -50,7 +50,6 @@ internal sealed class DirectJumpListStore(string path)
     // Revision must come from a successful load or save. Null denotes an absent file.
     internal DirectSettingsResult Save(DirectJumpListSettings settings, string? expectedRevision)
     {
-        string? temp = null;
         try
         {
             settings.Validate();
@@ -58,11 +57,11 @@ internal sealed class DirectJumpListStore(string path)
             var saved = new DirectSettingsSnapshot(settings, Revision(bytes));
             string directory = Path.GetDirectoryName(path)!;
             Directory.CreateDirectory(directory);
-            RejectReparsePoint(directory);
+            AtomicLauncherFile.RejectReparsePoint(directory);
 
             // Keep this sidecar in place so all cooperating writers lock the same file.
             string lockPath = path + ".lock";
-            RejectReparsePoint(lockPath);
+            AtomicLauncherFile.RejectReparsePoint(lockPath);
             using var writeGate = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             var observed = ReadCurrent();
             if (observed is not null)
@@ -74,25 +73,13 @@ internal sealed class DirectJumpListStore(string path)
             if ((observed is null ? null : Revision(observed)) != expectedRevision)
                 return new(DirectSettingsStatus.Conflict);
 
-            string candidate = Path.Combine(directory, "." + Path.GetFileName(path) + "-" + Guid.NewGuid().ToString("N") + ".tmp");
-            using (var stream = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                temp = candidate;
-                stream.Write(bytes);
-                stream.Flush(flushToDisk: true);
-            }
-
             // Detect an editor that bypassed the writer gate while the candidate was written.
-            var latest = ReadCurrent();
-            if ((latest is null ? null : Revision(latest)) != expectedRevision)
+            if (!AtomicLauncherFile.Commit(path, bytes, observed is not null, () =>
+            {
+                var latest = ReadCurrent();
+                return (latest is null ? null : Revision(latest)) == expectedRevision;
+            }))
                 return new(DirectSettingsStatus.Conflict);
-
-            if (observed is null)
-                File.Move(temp, path);
-            else
-                File.Replace(temp, path, destinationBackupFileName: null);
-            temp = null;
-
             return new(DirectSettingsStatus.Saved, saved);
         }
         catch (Exception ex) when (ex is InvalidDataException or JsonException)
@@ -102,17 +89,6 @@ internal sealed class DirectJumpListStore(string path)
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return new(DirectSettingsStatus.IoFailure, Error: ex);
-        }
-        finally
-        {
-            if (temp is not null)
-            {
-                try { File.Delete(temp); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    System.Diagnostics.Trace.TraceWarning("Unable to remove settings temporary file: {0}", ex.Message);
-                }
-            }
         }
     }
 
@@ -144,8 +120,8 @@ internal sealed class DirectJumpListStore(string path)
     {
         try
         {
-            RejectReparsePoint(Path.GetDirectoryName(path)!);
-            RejectReparsePoint(path);
+            AtomicLauncherFile.RejectReparsePoint(Path.GetDirectoryName(path)!);
+            AtomicLauncherFile.RejectReparsePoint(path);
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             using var buffer = new MemoryStream();
             stream.CopyTo(buffer);
@@ -157,7 +133,47 @@ internal sealed class DirectJumpListStore(string path)
         }
     }
 
-    private static void RejectReparsePoint(string file)
+    private static string Revision(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+}
+
+internal static class AtomicLauncherFile
+{
+    internal static bool Commit(string path, byte[] bytes, bool replace, Func<bool>? stillCurrent = null)
+    {
+        RejectReparsePoint(path);
+        string directory = Path.GetDirectoryName(path)!;
+        string candidate = Path.Combine(directory, "." + Path.GetFileName(path) + "-" + Guid.NewGuid().ToString("N") + ".tmp");
+        string? temp = null;
+        try
+        {
+            using (var stream = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                temp = candidate;
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+
+            if (stillCurrent?.Invoke() == false) return false;
+            RejectReparsePoint(path);
+            if (replace) File.Replace(temp, path, destinationBackupFileName: null);
+            else File.Move(temp, path);
+            temp = null;
+            return true;
+        }
+        finally
+        {
+            if (temp is not null)
+            {
+                try { File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Trace.TraceWarning("Unable to remove settings temporary file: {0}", ex.Message);
+                }
+            }
+        }
+    }
+
+    internal static void RejectReparsePoint(string file)
     {
         try
         {
@@ -167,5 +183,4 @@ internal sealed class DirectJumpListStore(string path)
         catch (FileNotFoundException) { }
     }
 
-    private static string Revision(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 }

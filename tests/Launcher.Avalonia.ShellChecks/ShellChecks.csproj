@@ -45,6 +45,8 @@
     <Compile Remove="GeneralShellTestChecks.cs" />
     <None Include="..\..\assets\branding\final\icon-dev.ico" Link="icon-dev.ico" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\src\Launcher.Avalonia\GeneralShellState.cs" Link="GeneralShellState.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\JumpListSlotSettings.cs" Link="JumpListSlotSettings.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\JumpListSlotJournalStore.cs" Link="JumpListSlotJournalStore.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\AppIpc.cs" Link="AppIpc.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ColdCommand.cs" Link="ColdCommand.cs" />
   </ItemGroup>

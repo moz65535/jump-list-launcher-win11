@@ -3,6 +3,12 @@ using Launcher.AvaloniaApp;
 using ShellInterop.Core.JumpLists;
 using System.Text.Json;
 
+if (args is ["--jump-list-slot-checks"])
+{
+    JumpListSlotChecks.Run();
+    return;
+}
+
 if (args is ["--direct-shell-checks"])
 {
     DirectShellChecks.Run();

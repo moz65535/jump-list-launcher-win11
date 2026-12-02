@@ -14,6 +14,8 @@ internal sealed partial class DirectEditorWindow : Window
     private readonly string appId;
     private readonly string scope;
     private readonly bool review;
+    private readonly JumpListSlotSettings? slotSettings;
+    private readonly Action<int>? selectSlotScenario;
     private readonly TreeView tree = new();
     private readonly StackPanel editor = new() { Spacing = 8 };
     private readonly StackPanel preview = new() { Spacing = 8 };
@@ -37,13 +39,15 @@ internal sealed partial class DirectEditorWindow : Window
     private ListBox? itemList;
 
     internal DirectEditorWindow(DirectJumpListStore store, DirectShellService shell,
-        string appId, string scope, bool review)
+        string appId, string scope, bool review, JumpListSlotSettings? slotSettings, Action<int>? selectSlotScenario)
     {
         this.store = store;
         this.shell = shell;
         this.appId = appId;
         this.scope = scope;
         this.review = review;
+        this.slotSettings = slotSettings;
+        this.selectSlotScenario = selectSlotScenario;
         Title = review ? "JumpList Launcher — UI確認" : "JumpList Launcher";
         Width = 1160;
         Height = 720;
@@ -702,12 +706,20 @@ internal sealed partial class DirectEditorWindow : Window
             IsEnabled = custom.IsChecked == true };
         theme.SelectionChanged += (_, _) => { if (theme.SelectedItem is LauncherTheme value) App.ApplyTheme(value); };
         custom.IsCheckedChanged += (_, _) => palette.IsEnabled = custom.IsChecked == true;
-        dialog.Content = new StackPanel
+        var preferences = new StackPanel
         {
             Margin = new Thickness(16), Spacing = 8,
-            Children = { Label("テーマ"), theme, sync, custom, Label("絵文字の追加・削除・順序はテキストで編集できます。"), palette,
-                Buttons(Button("適用", () => Finish(true)), Button("取消", () => Finish(false))) }
+            Children = { Label("テーマ"), theme, sync, custom, Label("絵文字の追加・削除・順序はテキストで編集できます。"), palette }
         };
+        if (slotSettings is { } slots)
+            preferences.Children.Add(Button("JumpList表示件数…", async () =>
+            {
+                var counts = new JumpListSlotDialog(slots, review, selectSlotScenario);
+                SettingsDialog.FitToScreen(counts, dialog);
+                await counts.ShowDialog(dialog);
+            }));
+        preferences.Children.Add(Buttons(Button("適用", () => Finish(true)), Button("取消", () => Finish(false))));
+        dialog.Content = preferences;
         Task Finish(bool accepted) { dialog.Close(accepted); return Task.CompletedTask; }
         if (await dialog.ShowDialog<bool>(this))
         {
