@@ -54,6 +54,16 @@
 - 編集や発行を伴わない保存では更新しない。欠損を理由とする追加発行は行わない。失敗時は以前の確定記録を維持し、結果不明時は journal も保全する。
 - 将来の測定用一時発行は更新対象外とし、復旧成功時は実効結果で更新する。
 
+## DEC-007 JumpList 登録件数と表示件数の測定方針
+
+状態 **ACTIVE**。測定機能は採用方針／未実装。
+
+- 通常登録に Launcher 独自の件数上限を設けない。登録可否と Explorer の実表示件数は Windows Shell に委ねる。表示可能件数や `BeginListSlots` を理由に登録項目を切り捨てない。
+- 発行失敗時は理由を通知し、登録データを保全する。既存の Shell 状態判定と復旧契約を維持する（DEC-005、DEC-006）。
+- 測定用アイテムは 1 カテゴリ 100 件固定とする。100 件は診断用のサンプル数であり、登録上限には使わない。全 100 件が表示された場合は下限値として扱う。
+- レジストリ設定値の入力範囲 1〜100 を維持する。
+- 根拠は 2026-12-02 のユーザー決定、ShellInterop の SHELL-DD-001、および [preview.5 正式リリース](https://github.com/moz65535/ShellInterop.Core/releases/tag/jumplist/v0.2.0-preview.5) と引き継ぎ（SHELL-JL-COUNT-LIMIT-REMOVE01-RELEASE-DOC-CLOSE01）。
+
 ## 根拠資料
 
 - APP-30-BUILD-MODE-AUDIT01 は各構成と製品 General への集約案を整理した初回監査。独自 Setup／SetupChecks の維持案は APP-30-BUILD-MODE-AUDIT02 の依存関係再監査・改訂案と今回の決定により更新された。

@@ -3,6 +3,12 @@ using Launcher.AvaloniaApp;
 using ShellInterop.Core.JumpLists;
 using System.Text.Json;
 
+if (args is ["--registration-count-checks"])
+{
+    CheckRegistrationCounts();
+    return;
+}
+
 if (args is ["--jump-list-slot-checks"])
 {
     JumpListSlotChecks.Run();
@@ -518,6 +524,48 @@ static async Task CheckCustomIcons(string root, string executable)
     Require(new SettingsStore(path).Load().Groups.Single().Items.Single().CustomIcon is null &&
         !File.ReadAllText(path).Contains("\"CustomIcon\"", StringComparison.Ordinal), "reset to automatic did not persist");
     Console.WriteLine("PASS: custom ICO/EXE/DLL, fallback, revision, settings round trip and fake publication");
+}
+
+static void CheckRegistrationCounts()
+{
+    string executable = Environment.ProcessPath!;
+    var group = new Group { Name = "Registered", Items = Items(101) };
+    var other = new Group { Name = "Tracked only", Items = Items(1001) };
+    var settings = new Settings { Groups = [group, other], RemovedDestinationTrackingEnabled = true };
+    string[] keys = group.Items.Select(item => item.Id.ToString("N")).ToArray();
+
+    var tasks = ShellUpdates.CreateDefinition(group, executable, settings);
+    Require(tasks.Tasks.Count == keys.Length + 3 &&
+        tasks.RemovedDestinationTracking!.MatchOnly.Count == keys.Length + other.Items.Count,
+        "ordinary Tasks or MatchOnly lost items");
+
+    settings.DisplayMode = LauncherDisplayMode.CustomCategory;
+    var single = ShellUpdates.CreateDefinition(group, executable, settings).Categories.Single()!;
+    Require(single.Destinations.Select(item => item.Key).SequenceEqual(keys) &&
+        single.TasksFallback!.Select(entry => entry!.Key).SequenceEqual(keys),
+        "single category or its fallback lost items");
+
+    settings.DisplayMode = LauncherDisplayMode.MultipleCategories;
+    settings.CategorySets = [new() { Id = Guid.NewGuid(), Name = "Registration", GroupIds = [group.Id] }];
+    settings.SelectedCategorySetId = settings.CategorySets[0].Id;
+    var candidates = ShellUpdates.CreateDefinition(group, executable, settings);
+    foreach (var phase in new[] { JumpListPlanPhase.Initial, JumpListPlanPhase.PrivacyFallbackRetry })
+    {
+        var projected = ShellUpdates.ProjectSet(candidates, new()
+        {
+            BeginListSlots = 1, Phase = phase, ExcludedDestinationKeys = [keys[0]]
+        });
+        var category = projected.Categories.Single()!;
+        Require(projected.Tasks.Count == 3 &&
+            category.Destinations.Select(item => item.Key).SequenceEqual(keys.Skip(1)) &&
+            category.TasksFallback![0]!.Task!.Arguments == "--no-op" &&
+            category.TasksFallback!.Skip(1).Select(entry => entry!.Key).SequenceEqual(keys.Skip(1)),
+            "slot count changed registration, fallback, or navigation");
+    }
+    Console.WriteLine("PASS: Launcher registration counts, keyed fallback and exclusions");
+
+    static List<Item> Items(int count) => Enumerable.Range(0, count)
+        .Select(index => new Item { Name = $"Item {index}", Target = "item.exe", Order = index }).ToList();
 }
 
 static void Require(bool condition, string scenario)

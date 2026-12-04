@@ -213,7 +213,7 @@ internal static class CategoryChecks
             BeginListSlots = 7, Phase = JumpListPlanPhase.PrivacyFallbackRetry
         });
         Require(!twoHeadingRetry.AutoSeparateTasksFallback && JumpListValidator.Validate(twoHeadingRetry).Count == 0 &&
-            twoHeadingRetry.Categories.All(category => category!.TasksFallback!.Count == 2 &&
+            twoHeadingRetry.Categories.All(category => category!.TasksFallback!.Count == category.Destinations.Count + 1 &&
                 category.TasksFallback[0]!.Task!.Arguments == "--no-op"), "retry with two identical headings");
         var retry = ShellUpdates.ProjectSet(definition, new()
         {
@@ -221,13 +221,13 @@ internal static class CategoryChecks
             ExcludedDestinationKeys = [Key(fixture.Hidden)]
         });
         Require(!retry.AutoSeparateTasksFallback && JumpListValidator.Validate(retry).Count == 0 &&
-            retry.Categories.Single()!.TasksFallback!.Select(entry => entry!.Key).SequenceEqual(new[] { null, Key(earlier) }),
-            "retry did not use its own budget and exclusions");
+            retry.Categories.Single()!.TasksFallback!.Select(entry => entry!.Key).SequenceEqual(new[] { null, Key(earlier), Key(fixture.Active) }),
+            "retry lost eligible items or ignored exclusions");
         foreach (uint slots in new uint[] { 0, 1, 2, 3, 4 })
         {
             var tiny = ShellUpdates.ProjectSet(definition, new() { BeginListSlots = slots, Phase = JumpListPlanPhase.Initial });
-            Require(tiny.Tasks.Count == 3 && tiny.Categories.Sum(category => category!.Destinations.Count) <= slots &&
-                tiny.Categories.All(category => category!.TasksFallback!.Count == 0), "tiny slot budget");
+            Require(tiny.Tasks.Count == 3 && tiny.Categories.Sum(category => category!.Destinations.Count) == 3 &&
+                tiny.Categories.All(category => category!.TasksFallback!.Count == category.Destinations.Count + 1), "tiny slot count affected registration");
         }
         var tracking = definition.RemovedDestinationTracking!;
         var excludedKeys = new[] { Key(fixture.Excluded), Key(hidden) };
@@ -369,14 +369,14 @@ internal static class CategoryChecks
         fixture.Store.Save(fixture.Settings);
         definition = ShellUpdates.CreateDefinition(fixture.Group, Environment.ProcessPath!, fixture.Settings);
         Require(definition.Categories.Sum(c => c!.Destinations.Count) == 97 && definition.Tasks.Count == 3 &&
-            JumpListValidator.Validate(definition).Count == 0, "separators counted against the multiple cap");
+            JumpListValidator.Validate(definition).Count == 0, "multiple category candidate count");
         other.Items.Add(new Item { Name = "Overflow", Target = "item.exe" });
         fixture.Store.Save(fixture.Settings);
         definition = ShellUpdates.CreateDefinition(fixture.Group, Environment.ProcessPath!, fixture.Settings);
-        var limited = ShellUpdates.ProjectSet(definition, new() { BeginListSlots = 2, Phase = JumpListPlanPhase.Initial });
+        var projected = ShellUpdates.ProjectSet(definition, new() { BeginListSlots = 2, Phase = JumpListPlanPhase.Initial });
         Require(definition.Categories.Sum(category => category!.Destinations.Count) == 98 &&
-            limited.Categories.Sum(category => category!.Destinations.Count) == 2,
-            "the display budget discarded candidates");
+            projected.Categories.Sum(category => category!.Destinations.Count) == 98,
+            "slot count affected registration");
         shell = fixture.Open((_, _) => throw new Exception("duplicate ID reached publisher"));
 
         other.Items[^1].Id = fixture.Active.Id;

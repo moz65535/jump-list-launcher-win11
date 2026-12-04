@@ -351,7 +351,6 @@ internal sealed class ShellUpdates
         LastCheckDetail = reason;
     }
 
-    private const int MaxGroupItems = JumpListValidator.MaxTasks - 3;
     private sealed record ApplyPlan(JumpListDefinition Definition, bool CategoryDeferredForSeparators,
         Dictionary<string, (string Target, string? ShellName, ItemIcon? CustomIcon, string? AppsFolderAumid)> IconTargets, string? Revision = null,
         bool Multiple = false, Guid? SetId = null);
@@ -408,54 +407,32 @@ internal sealed class ShellUpdates
         foreach (var removal in context.RemovedDestinations)
             if (removal.Kind == RemovedDestinationKind.Matched && removal.Key is { } key) excluded.Add(key);
 
-        int slots = (int)Math.Min(context.BeginListSlots, (uint)JumpListValidator.MaxDestinations);
-        int fallbackBudget = Math.Max(0, Math.Min(slots, JumpListValidator.MaxTasks) - candidates.Tasks.Count);
         string executable = candidates.Tasks[0]!.ApplicationPath;
         var available = candidates.Categories.Select(category => category! with
         {
             Destinations = category!.Destinations.Where(item => !excluded.Contains(item.Key)).ToArray()
         }).Where(category => category.Destinations.Count > 0).ToArray();
 
-        // Reserve one destination per category in set order, then fill in that same order.
-        var selected = available.Take(slots).ToArray();
-        int extraDestinations = slots - selected.Length;
-        int fallbackCategories = Math.Min(selected.Length, fallbackBudget / 2);
-        int extraFallback = fallbackBudget - 2 * fallbackCategories;
-        var projected = new List<JumpCategoryDefinition>(selected.Length);
-        for (int categoryIndex = 0; categoryIndex < selected.Length; categoryIndex++)
+        var projected = new List<JumpCategoryDefinition>(available.Length);
+        foreach (var category in available)
         {
-            var category = selected[categoryIndex];
-            int extra = Math.Min(category.Destinations.Count - 1, extraDestinations);
-            extraDestinations -= extra;
-            var children = category.Destinations.Take(1 + extra).ToArray();
-
-            // The retry uses category definitions only as carriers for the TasksFallback blocks.
-            int count = 0;
-            if (categoryIndex < fallbackCategories)
+            var fallback = new List<JumpListEntry>
             {
-                int extraChildren = Math.Min(children.Length - 1, extraFallback);
-                count = 1 + extraChildren;
-                extraFallback -= extraChildren;
-            }
-            if (context.Phase == JumpListPlanPhase.PrivacyFallbackRetry && count == 0) break;
-            var fallback = new List<JumpListEntry>();
-            if (count > 0)
-            {
-                fallback.Add(JumpListEntry.ForTask(new()
+                JumpListEntry.ForTask(new()
                 {
                     Title = category.Name, ApplicationPath = executable, Arguments = "--no-op", IconResourcePath = executable
-                }));
-                for (int index = 0; index < count; index++)
-                {
-                    var item = children[index];
-                    string prefix = index == count - 1 ? "  └─ " : "  ├─ ";
-                    int length = Math.Min(item.Link.Title.Length, JumpListValidator.MaxTitleLength - prefix.Length);
-                    if (length < item.Link.Title.Length && char.IsHighSurrogate(item.Link.Title[length - 1])) length--;
-                    fallback.Add(JumpListEntry.ForKeyedTask(item.Key,
-                        item.Link with { Title = prefix + item.Link.Title[..length] }));
-                }
+                })
+            };
+            for (int index = 0; index < category.Destinations.Count; index++)
+            {
+                var item = category.Destinations[index];
+                string prefix = index == category.Destinations.Count - 1 ? "  └─ " : "  ├─ ";
+                int length = Math.Min(item.Link.Title.Length, JumpListValidator.MaxTitleLength - prefix.Length);
+                if (length < item.Link.Title.Length && char.IsHighSurrogate(item.Link.Title[length - 1])) length--;
+                fallback.Add(JumpListEntry.ForKeyedTask(item.Key,
+                    item.Link with { Title = prefix + item.Link.Title[..length] }));
             }
-            projected.Add(category with { Destinations = children, TasksFallback = fallback.ToArray() });
+            projected.Add(category with { TasksFallback = fallback.ToArray() });
         }
 
         // Removed-destination matching uses the full candidates, independently of the projection.
@@ -527,9 +504,6 @@ internal sealed class ShellUpdates
             foreach (var categoryGroup in categoryGroups)
             {
                 var shown = Shown(categoryGroup).Where(i => !multiple || i.Kind != "Separator");
-                // The same cap applies to a category and to the entire display budget.
-                // Its tail is never selected and remains eligible for removal matching via MatchOnly.
-                if (multiple) shown = shown.Take(JumpListValidator.MaxDestinations);
                 var destinations = shown.Select(i => new JumpDestinationDefinition { Key = Key(i.Id), Link = ItemLink(i) }).ToArray();
                 if (multiple && destinations.Length == 0) continue;
                 categories.Add(new()
@@ -542,23 +516,12 @@ internal sealed class ShellUpdates
             }
         }
 
-        int userTasks = entries.Count(e => !e.IsSeparator) - 3;
-        int destinationCount = categories.Sum(c => c.Destinations.Count);
-        int fallbackCount = categories.Sum(c => c.TasksFallback?.Count(e => e?.IsSeparator == false) ?? 0);
-        if (!multiple && userTasks + Math.Max(destinationCount, fallbackCount) > MaxGroupItems)
-        {
-            string reason = deferCategory ? "区切り線を保持するため Tasks を使用しますが、" : "";
-            throw new InvalidDataException($"{reason}登録上限の {MaxGroupItems} 項目（固定 Tasks 3 件を除く）を超えています。");
-        }
-
         JumpRemovedDestinationTracking? tracking = null;
         if (settings?.RemovedDestinationTrackingEnabled == true)
         {
             var destinationKeys = categories.SelectMany(c => c.Destinations).Select(d => d.Key).ToHashSet(StringComparer.Ordinal);
             var matchOnly = tracked.Where(i => !destinationKeys.Contains(Key(i.Id)))
                 .Select(i => new JumpDestinationMatch(Key(i.Id), RunArguments(i.Id), executable)).ToArray();
-            if (matchOnly.Length > JumpListValidator.MaxMatchOnly)
-                throw new InvalidDataException("削除追跡対象が ShellInterop の上限を超えています。");
             tracking = new() { ExcludedDestinationKeys = excluded, MatchOnly = matchOnly };
         }
 
