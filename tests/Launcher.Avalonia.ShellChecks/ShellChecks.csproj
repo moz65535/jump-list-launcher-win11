@@ -9,6 +9,9 @@
     <Compile Include="..\..\src\Launcher.Avalonia\DirectJumpListStore.cs" Link="DirectJumpListStore.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectShellProjection.cs" Link="DirectShellProjection.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectShellService.cs" Link="DirectShellService.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\DirectSlotMeasurement.cs" Link="DirectSlotMeasurement.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\JumpListSlotSettings.cs" Link="JumpListSlotSettings.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\JumpListSlotJournalStore.cs" Link="JumpListSlotJournalStore.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectCommandDispatcher.cs" Link="DirectCommandDispatcher.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\EmojiPalette.cs" Link="EmojiPalette.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellFolder.Policy.cs" Link="ShellFolder.Policy.cs" />
@@ -45,13 +48,11 @@
     <Compile Remove="GeneralShellTestChecks.cs" />
     <None Include="..\..\assets\branding\final\icon-dev.ico" Link="icon-dev.ico" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\src\Launcher.Avalonia\GeneralShellState.cs" Link="GeneralShellState.cs" />
-    <Compile Include="..\..\src\Launcher.Avalonia\JumpListSlotSettings.cs" Link="JumpListSlotSettings.cs" />
-    <Compile Include="..\..\src\Launcher.Avalonia\JumpListSlotJournalStore.cs" Link="JumpListSlotJournalStore.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\AppIpc.cs" Link="AppIpc.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ColdCommand.cs" Link="ColdCommand.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(LauncherShellMode)' != 'General'">
-    <Compile Remove="DirectShellChecks.cs;DirectShellChecks.Editing.cs" />
+    <Compile Remove="DirectShellChecks.cs;DirectShellChecks.Editing.cs;DirectShellChecks.Measurement.cs" />
   </ItemGroup>
   <Target Name="RequireShellChecksMode" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(LauncherShellMode)' == 'Disabled'" Text="ShellChecks requires DevelopmentVm or General." />

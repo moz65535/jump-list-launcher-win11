@@ -107,6 +107,10 @@ internal static class JumpListSlotChecks
         var dev = f.NewController();
         var registry = f.Registry;
         var initial = Plan(general, SlotAction.Set, 8);
+        general.MeasurementActive = () => true;
+        Expect(general.Execute(initial, true), JumpListSlotSettings.Outcome.Busy);
+        Require(registry.Writes == 0, "measurement blocks approved registry write");
+        general.MeasurementActive = null;
         registry.SystemValue = SlotValue.Dword(20);
         Expect(general.Execute(initial, true), JumpListSlotSettings.Outcome.Changed);
         Require(registry.Writes == 0, "HKLM change after approval");
@@ -203,7 +207,7 @@ internal static class JumpListSlotChecks
         internal JumpListSlotSettings NewController() => new(Registry, Store);
     }
 
-    private sealed class FakeRegistry : IJumpListSlotRegistry
+    internal sealed class FakeRegistry : IJumpListSlotRegistry
     {
         internal SlotValue User = SlotValue.Missing;
         internal SlotValue SystemValue = SlotValue.Missing;

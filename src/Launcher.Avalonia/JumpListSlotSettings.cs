@@ -52,6 +52,32 @@ internal sealed class JumpListSlotSettings(IJumpListSlotRegistry registry, JumpL
     internal sealed record Result(Outcome Outcome, string? Detail = null);
 
     internal static bool IsInRange(uint number) => number is >= Minimum and <= Maximum;
+    internal Func<bool>? MeasurementActive { get; set; }
+
+    internal async Task<DirectShellOutcome> PrepareReviewPublication(DirectShellService shell,
+        DirectSettingsSnapshot saved, Func<Task<DirectSettingsSnapshot?>> saveInitial)
+    {
+        if (saved.Revision is null)
+        {
+            var initialized = await saveInitial();
+            if (initialized is null) return DirectShellOutcome.Rejected;
+            saved = initialized;
+        }
+        return await Task.Run(() => WithSettledJournal(_ => shell.PrepareReviewPublication(saved)));
+    }
+
+    internal DirectShellOutcome WithSettledJournal(Func<SlotRegistrySnapshot, DirectShellOutcome> action)
+    {
+        try
+        {
+            using var lease = journal.Acquire();
+            var current = Read();
+            return current.Uncertain || current.JournalError is not null
+                ? DirectShellOutcome.Rejected : action(current.Values);
+        }
+        catch (Exception ex) when (JumpListSlotJournalStore.IsStorageFailure(ex))
+        { return DirectShellOutcome.Busy; }
+    }
 
     internal SlotRegistryView Read()
     {
@@ -89,6 +115,9 @@ internal sealed class JumpListSlotSettings(IJumpListSlotRegistry registry, JumpL
 
         using (gate)
         {
+            try { if (MeasurementActive?.Invoke() == true) return new(Outcome.Busy); }
+            catch (Exception ex) when (JumpListSlotJournalStore.IsStorageFailure(ex))
+            { return new(Outcome.SaveFailed, ex.Message); }
             var current = Read();
             if (current.JournalError is { } readError) return new(Outcome.SaveFailed, readError);
             if (Prepare(current, confirmation.Action, confirmation.Planned.Number) != confirmation)

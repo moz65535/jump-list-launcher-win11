@@ -23,6 +23,7 @@ internal static partial class DirectShellChecks
         string executable = Path.Combine(root, "launcher.exe");
         File.WriteAllBytes(executable, []);
         CheckSnapshots(root, scope, executable, appId);
+        CheckMeasurement(root, scope, executable, appId);
         string statePath = Path.Combine(root, "direct-shell.json");
         var store = new DirectJumpListStore(Path.Combine(root, DirectJumpListStore.FileName));
         var task = OwnedLink.Create("Task", executable) with { Arguments = "one" };
@@ -105,7 +106,8 @@ internal static partial class DirectShellChecks
             accepted.GetAwaiter().GetResult() == DirectShellOutcome.Launched && launches == 1,
             "cold/warm handler returns same completion for duplicate request");
         dispatcher.StopAccepting().GetAwaiter().GetResult();
-        Require(dispatcher.Accept(Guid.NewGuid(), arguments) is null, "shutdown rejects new request");
+        Require(dispatcher.Accept(Guid.NewGuid(), arguments) is null &&
+            dispatcher.Accept(request, arguments) is null, "shutdown rejects new and duplicate requests");
         CheckDirectPipe(service, arguments).GetAwaiter().GetResult();
         CheckFaultsAndRemovals(root, scope, executable, appId, task, categoryItem);
         CheckPlannedPublication(root, scope, executable, appId);
@@ -123,8 +125,14 @@ internal static partial class DirectShellChecks
         var early = AppIpc.SendDirectAsync(pipe, request, arguments, timeout.Token);
         int launches = 0;
         int activations = 0;
-        var dispatcher = new DirectCommandDispatcher(service, _ => Interlocked.Increment(ref launches),
-            () => Interlocked.Increment(ref activations));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcher = new DirectCommandDispatcher(service, _ =>
+        {
+            entered.TrySetResult();
+            release.Task.WaitAsync(timeout.Token).GetAwaiter().GetResult();
+            Interlocked.Increment(ref launches);
+        }, () => Interlocked.Increment(ref activations));
         await using var ipc = new AppIpc(pipe, action => action(), _ => Interlocked.Increment(ref activations),
             dispatcher.AcceptEnvelope);
 
@@ -135,10 +143,26 @@ internal static partial class DirectShellChecks
         Require(await AppIpc.SendAsync(pipe, "activate", timeout.Token), "legacy activation retained");
         Require(await AppIpc.SendDirectAsync(pipe, Guid.NewGuid(), "--activate", timeout.Token) ==
             DirectIpcReceipt.Accepted, "new activation accepted");
-        await dispatcher.StopAccepting();
+        await entered.Task.WaitAsync(timeout.Token);
+        var pending = dispatcher.StopAccepting();
+        try
+        {
+            Require(!pending.IsCompleted, "shutdown waits for accepted work");
+            Require(await AppIpc.SendDirectAsync(pipe, Guid.NewGuid(), arguments, timeout.Token) ==
+                DirectIpcReceipt.Rejected, "complete wire request rejected after admission closes");
+        }
+        finally { release.TrySetResult(); }
+        await pending.WaitAsync(timeout.Token);
         Require(launches == 1 && activations == 2, "duplicate launch suppressed and accepted actions drained");
-        Require(await AppIpc.SendDirectAsync(pipe, Guid.NewGuid(), arguments, timeout.Token) ==
-            DirectIpcReceipt.Rejected, "stopping dispatcher rejects new wire requests");
+
+        using var client = new System.IO.Pipes.NamedPipeClientStream(".", pipe, System.IO.Pipes.PipeDirection.InOut,
+            System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
+        await client.ConnectAsync(timeout.Token);
+        await client.WriteAsync(new byte[] { (byte)'a' }, timeout.Token);
+        ipc.StopListening();
+        ipc.StopListening();
+        await ipc.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+        Require(activations == 2, "incomplete request did not activate during pipe shutdown");
     }
 
     private static void CheckFaultsAndRemovals(string root, string scope, string executable,

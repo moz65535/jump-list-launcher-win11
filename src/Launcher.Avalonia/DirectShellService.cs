@@ -24,12 +24,14 @@ internal sealed record DirectShellDocument(int Version, string Scope, string App
     [property: JsonRequired] HashSet<string> Excluded,
     DirectPublication? Success = null, DirectShellOutcome Last = DirectShellOutcome.Skipped,
     DirectShellCandidate? Journal = null, string? AutoRevision = null,
-    Dictionary<string, DirectLaunch>? Uncertain = null);
+    Dictionary<string, DirectLaunch>? Uncertain = null,
+    SlotMeasurementSession? Measurement = null, SlotMeasurementResult? MeasurementResult = null,
+    string? MeasurementRecovery = null);
 
 internal delegate DirectShellReceipt DirectShellPublisher(DirectShellPlan plan,
     Action<DirectShellPlan> recordCandidate, CancellationToken cancellation);
 
-internal sealed class DirectShellService(
+internal sealed partial class DirectShellService(
     DirectJumpListStore store, string stateFile, string appId, string executable, string scope,
     DirectShellPublisher publish, Func<Func<DirectShellOutcome>, DirectShellOutcome> gate,
     Action<string>? log = null, bool simulated = true)
@@ -53,7 +55,7 @@ internal sealed class DirectShellService(
         try
         {
             var state = Read();
-            if (state.Journal is not null || !HasSnapshot(state.Success)) return null;
+            if (state.Journal is not null || state.Measurement is not null || !HasSnapshot(state.Success)) return null;
             var success = state.Success!;
             _ = BuildReplay(state, success);
             return new(appId, scope, success.Operation, success.ListId, success.Revision);
@@ -149,9 +151,13 @@ internal sealed class DirectShellService(
             }).Where(dest => !excluded.Contains(removalIds[dest.Key])).ToArray()
         }).Where(category => category.Destinations.Count > 0).ToArray();
         var active = categories.SelectMany(category => category.Destinations).Select(dest => dest.Key).ToHashSet();
+        if (state.Measurement is { } measuring)
+            foreach (var match in MeasurementMatches(measuring))
+                matches.Add(match.Key, match);
         var tracking = new JumpRemovedDestinationTracking
         {
-            ExcludedDestinationKeys = removalIds.Where(pair => excluded.Contains(pair.Value)).Select(pair => pair.Key).ToArray(),
+            ExcludedDestinationKeys = removalIds.Where(pair => excluded.Contains(pair.Value)).Select(pair => pair.Key)
+                .Concat(state.Measurement?.ExcludedMeasurementKeys ?? []).ToArray(),
             MatchOnly = matches.Values.Where(match => !active.Contains(match.Key)).ToArray()
         };
         static JumpListEntry Entry(DirectPublishedEntry? entry) => entry is null ? JumpListEntry.Separator() :
@@ -214,9 +220,13 @@ internal sealed class DirectShellService(
             left?.Category == right?.Category && left!.Entries.SequenceEqual(right!.Entries)));
     }
 
-    internal DirectShellOutcome Delete(Guid listId, string expectedRevision, bool? expectedActive = null) => Execute((state, saved) =>
+    internal DirectShellOutcome Delete(Guid listId, string expectedRevision, bool? expectedActive = null) => Execute(state =>
     {
         if (state.Journal is not null) return DirectShellOutcome.Unknown;
+        if (state.Measurement is not null && state.Success?.ListId == listId) return DirectShellOutcome.Busy;
+        var loaded = store.Load();
+        if (loaded.Status != DirectSettingsStatus.Loaded) return DirectShellOutcome.Rejected;
+        var saved = loaded.Snapshot!;
         var lists = saved.Settings.JumpLists;
         if (lists.Length <= 1 || saved.Revision != expectedRevision)
             return DirectShellOutcome.Rejected;
@@ -232,7 +242,7 @@ internal sealed class DirectShellService(
         }
         return store.Save(saved.Settings.RemoveAfterShellEligibilityConfirmed(listId), expectedRevision).Status
             == DirectSettingsStatus.Saved ? DirectShellOutcome.Deleted : DirectShellOutcome.StateSaveFailed;
-    });
+    }, "list deletion", allowMeasurement: true);
 
     internal (DirectPublication? LastSuccess, bool RecoveryRequired, DirectShellOutcome LastOutcome) ReadStatus()
     {
@@ -254,10 +264,13 @@ internal sealed class DirectShellService(
 
     internal bool Accepts(string arguments) => arguments == "--activate" ||
         arguments == $"{DirectShellProjection.Previous} {scope}" ||
-        arguments == $"{DirectShellProjection.Next} {scope}" || TryReadLink(arguments, out _);
+        arguments == $"{DirectShellProjection.Next} {scope}" || TryReadLink(arguments, out _) ||
+        TryReadMeasurement(arguments, out _, out _);
 
-    internal DirectShellOutcome Dispatch(string arguments, Action<Item> start)
+    internal DirectShellOutcome Dispatch(string arguments, Action<Item> start, Guid requestId = default)
     {
+        if (TryReadMeasurement(arguments, out var session, out var number))
+            return HandleMeasurement(session, number, requestId);
         if (arguments == $"{DirectShellProjection.Previous} {scope}") return Navigate(false);
         if (arguments == $"{DirectShellProjection.Next} {scope}") return Navigate(true);
         if (Resolve(arguments) is not { } item) return DirectShellOutcome.Rejected;
@@ -282,12 +295,17 @@ internal sealed class DirectShellService(
                 ? action(state, saved.Snapshot!) : DirectShellOutcome.Rejected;
         }, context);
 
-    private DirectShellOutcome Execute(Func<DirectShellDocument, DirectShellOutcome> action, string context)
+    private DirectShellOutcome Execute(Func<DirectShellDocument, DirectShellOutcome> action, string context,
+        bool allowMeasurement = false)
     {
         Log($"requested {context}");
         try
         {
-            var outcome = gate(() => action(Read()));
+            var outcome = gate(() =>
+            {
+                var state = Read();
+                return !allowMeasurement && state.Measurement is not null ? DirectShellOutcome.Busy : action(state);
+            });
             Log($"request completed result={outcome}");
             return outcome;
         }
@@ -304,12 +322,13 @@ internal sealed class DirectShellService(
     }
 
     private DirectShellOutcome ApplyLocked(DirectShellDocument state, DirectSettingsSnapshot? saved,
-        Guid listId, bool recover, bool auto, Guid? operationId = null, DirectPublication? replay = null)
+        Guid listId, bool recover, bool auto, Guid? operationId = null, DirectPublication? replay = null,
+        SlotMeasurementSession? measurement = null)
     {
         if (state.Journal is not null && !recover) return DirectShellOutcome.Unknown;
         if (stopping.IsCancellationRequested)
             return operationId is null ? DirectShellOutcome.Unchanged : DirectShellOutcome.RemovalPending;
-        var operation = operationId ?? Guid.NewGuid();
+        var operation = operationId ?? measurement?.Id ?? Guid.NewGuid();
         string context = $"operation={operation:N} list={listId:N} revision={replay?.Revision ?? saved!.Revision}";
         DirectShellPlan plan;
         try
@@ -418,14 +437,17 @@ internal sealed class DirectShellService(
                 Uncertain = uncertain,
                 Journal = null
             };
+            if (measurement is not null)
+                prepared = CompleteMeasurement(prepared, measurement, replay!, success);
         }
         else if (outcome == DirectShellOutcome.RemovalPending)
         {
             var removals = receipt.Removed?.Where(item => item.Kind == RemovedDestinationKind.Matched && !item.AlreadyExcluded).ToArray();
+            var measurementKeys = measurement is null ? [] : MeasurementMatches(measurement).Select(match => match.Key).ToHashSet();
             if (removals is not { Length: > 0 } ||
                 receipt.Removed!.Any(item => item.Kind is RemovedDestinationKind.Unreadable or RemovedDestinationKind.Ambiguous) ||
                 removals.Any(item => item.Confidence != MatchConfidence.Exact ||
-                    item.Key is null || !plan.RemovalIds.ContainsKey(item.Key)))
+                    item.Key is null || !plan.RemovalIds.ContainsKey(item.Key) && !measurementKeys.Contains(item.Key)))
             {
                 outcome = DirectShellOutcome.RemovalUnverified;
                 prepared = prepared with { Journal = state.Journal };
@@ -433,10 +455,22 @@ internal sealed class DirectShellService(
             else
             {
                 var excluded = new HashSet<string>(state.Excluded, StringComparer.Ordinal);
-                excluded.UnionWith(removals.Select(item => plan.RemovalIds[item.Key!]));
-                if (excluded.Count == state.Excluded.Count)
+                excluded.UnionWith(removals.Where(item => plan.RemovalIds.ContainsKey(item.Key!))
+                    .Select(item => plan.RemovalIds[item.Key!]));
+                var measurementExcluded = (state.Measurement?.ExcludedMeasurementKeys ?? []).ToHashSet(StringComparer.Ordinal);
+                int priorCount = measurementExcluded.Count;
+                measurementExcluded.UnionWith(removals.Select(item => item.Key!).Where(measurementKeys.Contains));
+                if (excluded.Count == state.Excluded.Count && measurementExcluded.Count == priorCount)
                     outcome = DirectShellOutcome.RemovalUnverified;
                 prepared = prepared with { Journal = state.Journal, Excluded = excluded };
+                if (measurementExcluded.Count != priorCount && prepared.Measurement is { } restart)
+                {
+                    measurement = measurement! with { Confirmed = false, ExcludedMeasurementKeys = [.. measurementExcluded] };
+                    prepared = prepared with { Measurement = restart with
+                    {
+                        Confirmed = false, ExcludedMeasurementKeys = [.. measurementExcluded]
+                    } };
+                }
             }
         }
         else if (outcome is DirectShellOutcome.Unchanged or DirectShellOutcome.Skipped)
@@ -459,7 +493,7 @@ internal sealed class DirectShellService(
         if (outcome == DirectShellOutcome.RemovalPending && operationId is null && !stopping.IsCancellationRequested)
         {
             if (replay is not null)
-                return ApplyLocked(prepared, null, listId, recover, auto, operation, replay);
+                return ApplyLocked(prepared, null, listId, recover, auto, operation, replay, measurement);
             var current = store.Load();
             if (current.Status == DirectSettingsStatus.Loaded && current.Snapshot!.Revision == saved!.Revision)
                 return ApplyLocked(prepared, saved, listId, recover, auto, operation);
@@ -480,7 +514,8 @@ internal sealed class DirectShellService(
                 state.Launches.Keys.Any(key => !TryReadLink(key, out _)) ||
                 state.Uncertain?.Keys.Any(key => !TryReadLink(key, out _)) == true ||
                 state.Journal is { } pending && (pending.Operation == Guid.Empty || pending.Launches is null ||
-                    pending.Launches.Keys.Any(key => !TryReadLink(key, out _))))
+                    pending.Launches.Keys.Any(key => !TryReadLink(key, out _))) ||
+                state.Measurement is { } measurement && !ValidMeasurement(measurement))
                 throw new InvalidDataException("発行状態ファイルが不正です。");
             return state;
         }

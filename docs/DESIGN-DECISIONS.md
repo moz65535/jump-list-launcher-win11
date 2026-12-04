@@ -56,12 +56,13 @@
 
 ## DEC-007 JumpList 登録件数と表示件数の測定方針
 
-状態 **ACTIVE**。測定機能は採用方針／未実装。
+状態 **ACTIVE**。APP-30-SLOTS01-RESUME02 で対話型測定、測定状態の永続化、確定済み実効構成からの明示復旧を実装。
 
 - 通常登録に Launcher 独自の件数上限を設けない。登録可否と Explorer の実表示件数は Windows Shell に委ねる。表示可能件数や `BeginListSlots` を理由に登録項目を切り捨てない。
 - 発行失敗時は理由を通知し、登録データを保全する。既存の Shell 状態判定と復旧契約を維持する（DEC-005、DEC-006）。
 - 測定用アイテムは 1 カテゴリ 100 件固定とする。100 件は診断用のサンプル数であり、登録上限には使わない。全 100 件が表示された場合は下限値として扱う。
 - レジストリ設定値の入力範囲 1〜100 を維持する。
+- General と UiReview は計数と復旧の処理を共有する。Explorer の描画、既存ピンからの warm／cold 起動、実 Shell／レジストリと VM での測定・異常終了復旧は未検証。UiReview の画面操作はユーザー確認待ち。
 - 根拠は 2026-12-02 のユーザー決定、ShellInterop の SHELL-DD-001、および [preview.5 正式リリース](https://github.com/moz65535/ShellInterop.Core/releases/tag/jumplist/v0.2.0-preview.5) と引き継ぎ（SHELL-JL-COUNT-LIMIT-REMOVE01-RELEASE-DOC-CLOSE01）。
 
 ## 根拠資料

@@ -30,9 +30,9 @@ internal sealed class DirectCommandDispatcher(DirectShellService service, Action
         if (requestId == Guid.Empty || !service.Accepts(arguments)) return null;
         lock (sync)
         {
+            if (stopping) return null;
             if (requests.TryGetValue(requestId, out var previous))
                 return previous.Command == arguments ? previous.Result : null;
-            if (stopping) return null;
 
             bool navigate = arguments.StartsWith(DirectShellProjection.Previous + " ", StringComparison.Ordinal) ||
                 arguments.StartsWith(DirectShellProjection.Next + " ", StringComparison.Ordinal);
@@ -47,7 +47,7 @@ internal sealed class DirectCommandDispatcher(DirectShellService service, Action
                         activate();
                         return DirectShellOutcome.Skipped;
                     }
-                    return service.Dispatch(arguments, start);
+                    return service.Dispatch(arguments, start, requestId);
                 }
                 catch (Exception)
                 {

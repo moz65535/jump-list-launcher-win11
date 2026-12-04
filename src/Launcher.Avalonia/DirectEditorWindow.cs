@@ -16,6 +16,9 @@ internal sealed partial class DirectEditorWindow : Window
     private readonly bool review;
     private readonly JumpListSlotSettings? slotSettings;
     private readonly Action<int>? selectSlotScenario;
+    private readonly Func<string, Task<DirectShellOutcome>?>? simulateMeasurement;
+    private readonly Button measurementRecovery;
+    private bool measurementActive;
     private readonly TreeView tree = new();
     private readonly StackPanel editor = new() { Spacing = 8 };
     private readonly StackPanel preview = new() { Spacing = 8 };
@@ -34,12 +37,14 @@ internal sealed partial class DirectEditorWindow : Window
     private GridLength previewWidth = new(0.7, GridUnitType.Star);
     private bool publishedView;
     private bool allowClose;
+    private bool resolvingClose;
     private bool stateUnreadable;
     private readonly bool loadFailed;
     private ListBox? itemList;
 
     internal DirectEditorWindow(DirectJumpListStore store, DirectShellService shell,
-        string appId, string scope, bool review, JumpListSlotSettings? slotSettings, Action<int>? selectSlotScenario)
+        string appId, string scope, bool review, JumpListSlotSettings? slotSettings, Action<int>? selectSlotScenario,
+        Func<string, Task<DirectShellOutcome>?>? simulateMeasurement = null)
     {
         this.store = store;
         this.shell = shell;
@@ -48,6 +53,7 @@ internal sealed partial class DirectEditorWindow : Window
         this.review = review;
         this.slotSettings = slotSettings;
         this.selectSlotScenario = selectSlotScenario;
+        this.simulateMeasurement = simulateMeasurement;
         Title = review ? "JumpList Launcher — UI確認" : "JumpList Launcher";
         Width = 1160;
         Height = 720;
@@ -71,6 +77,9 @@ internal sealed partial class DirectEditorWindow : Window
             Button("設定", Preferences),
             Button("診断", Diagnostics),
             Button("プレビュー開閉", TogglePreview));
+        measurementRecovery = Button("測定状態を確認・復旧", () => OpenSlotSettings(this));
+        measurementRecovery.IsVisible = false;
+        toolbar.Children.Add(measurementRecovery);
         DockPanel.SetDock(toolbar, Dock.Top);
         DockPanel.SetDock(status, Dock.Bottom);
         root.Children.Add(toolbar);
@@ -103,22 +112,23 @@ internal sealed partial class DirectEditorWindow : Window
         ConnectEditorKeys();
         refresh.Tick += (_, _) => { if (!busy) RefreshPublication(); };
         Opened += (_, _) => refresh.Start();
-        Closed += (_, _) =>
-        {
-            shell.StopPublishing();
-            refresh.Stop();
-        };
+        Closed += (_, _) => refresh.Stop();
         Closing += async (_, e) =>
         {
             if (allowClose) return;
-            if (busy) { e.Cancel = true; return; }
+            if (busy || resolvingClose) { e.Cancel = true; return; }
             if (!Dirty) return;
             e.Cancel = true;
-            if (await ResolveDraft())
+            resolvingClose = true;
+            try
             {
-                allowClose = true;
-                Close();
+                if (await ResolveDraft())
+                {
+                    allowClose = true;
+                    Close();
+                }
             }
+            finally { resolvingClose = false; }
         };
 
         RefreshPublication();
@@ -127,7 +137,7 @@ internal sealed partial class DirectEditorWindow : Window
         {
             Message($"設定を読み込めません。設定ファイルを保全しました。 {loaded.Status} {loaded.Error?.Message} 修復またはバックアップの確認後に再起動してください。");
             panes.IsEnabled = false;
-            foreach (var button in toolbar.Children.OfType<Button>().Where(button => (string?)button.Content != "診断"))
+            foreach (var button in toolbar.Children.OfType<Button>().Where(button => button != measurementRecovery && (string?)button.Content != "診断"))
                 button.IsEnabled = false;
         }
         else Message(review ? "隔離確認用。実Shellへの発行と項目起動は無効です。" :
@@ -182,9 +192,11 @@ internal sealed partial class DirectEditorWindow : Window
 
     private void RefreshPublication()
     {
-        if (loadFailed) return;
         try
         {
+            measurementActive = shell.ReadMeasurement().Session is not null;
+            measurementRecovery.IsVisible = measurementActive && slotSettings is not null;
+            if (loadFailed) return;
             var current = shell.ReadStatus();
             stateUnreadable = false;
             if (current.LastSuccess?.Operation == publication.LastSuccess?.Operation &&
@@ -603,6 +615,7 @@ internal sealed partial class DirectEditorWindow : Window
 
     private async Task Apply()
     {
+        if (MeasurementBlocksOperation()) return;
         if (!CanPublish)
         {
             Message(stateUnreadable ? "発行履歴を読み込めません。履歴を保全し、診断を確認してください。" :
@@ -621,6 +634,7 @@ internal sealed partial class DirectEditorWindow : Window
 
     private async Task Navigate(bool next)
     {
+        if (MeasurementBlocksOperation()) return;
         if (!CanPublish)
         {
             Message(stateUnreadable ? "発行履歴を読み込めません。履歴を保全し、診断を確認してください。" :
@@ -643,6 +657,7 @@ internal sealed partial class DirectEditorWindow : Window
         await Task.CompletedTask;
         Message("隔離試験ではJumpListの削除を無効にしています。");
 #else
+        if (publication.LastSuccess?.ListId == selection.ListId && MeasurementBlocksOperation()) return;
         if (publication.RecoveryRequired)
         {
             Message("発行状態を確認できるまでJumpListの削除を保留します。");
@@ -730,13 +745,8 @@ internal sealed partial class DirectEditorWindow : Window
             Margin = new Thickness(16), Spacing = 8,
             Children = { Label("テーマ"), theme, sync, custom, Label("絵文字の追加・削除・順序はテキストで編集できます。"), palette }
         };
-        if (slotSettings is { } slots)
-            preferences.Children.Add(Button("JumpList表示件数…", async () =>
-            {
-                var counts = new JumpListSlotDialog(slots, review, selectSlotScenario);
-                SettingsDialog.FitToScreen(counts, dialog);
-                await counts.ShowDialog(dialog);
-            }));
+        if (slotSettings is not null)
+            preferences.Children.Add(Button("JumpList表示件数…", () => OpenSlotSettings(dialog)));
         preferences.Children.Add(Buttons(Button("適用", () => Finish(true)), Button("取消", () => Finish(false))));
         dialog.Content = preferences;
         Task Finish(bool accepted) { dialog.Close(accepted); return Task.CompletedTask; }
@@ -751,4 +761,32 @@ internal sealed partial class DirectEditorWindow : Window
         }
         App.ApplyTheme(draft.Theme);
     }
+
+    private bool MeasurementBlocksOperation()
+    {
+        RefreshPublication();
+        if (!measurementActive) return false;
+        Message("測定中です。「測定状態を確認・復旧」から測定を終了してください。");
+        return true;
+    }
+
+    private async Task OpenSlotSettings(Window owner)
+    {
+        if (slotSettings is not { } slots) return;
+        var counts = new JumpListSlotDialog(slots, review, selectSlotScenario,
+#if LAUNCHER_UI_REVIEW || (LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST)
+            shell, review ? simulateMeasurement : null,
+            review ? PrepareReviewPublication : null);
+#else
+            null, null);
+#endif
+        SettingsDialog.FitToScreen(counts, owner);
+        await counts.ShowDialog(owner);
+        RefreshPublication();
+    }
+
+    private Task<DirectShellOutcome> PrepareReviewPublication() =>
+        slotSettings!.PrepareReviewPublication(shell, saved, async () =>
+            // Applying a simulated slot value does not create the editor's first configuration.
+            !loadFailed && !Dirty && await Save(synchronize: false) ? saved : null);
 }

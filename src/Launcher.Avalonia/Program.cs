@@ -11,7 +11,7 @@ namespace Launcher.AvaloniaApp;
 internal static class Program
 {
 #if LAUNCHER_UI_REVIEW
-    private const string SlotReviewId = "APP-30-SLOTS-REGISTRY-UIFIX02";
+    private const string SlotReviewId = "APP-30-PROCESS-LIFECYCLE-FIX01";
 #endif
     internal const string IpcName = ShellProfile.IpcPrefix + ".IPC";
     internal static string Pipe => PipeName(WindowsIdentity.GetCurrent().User!.Value, Process.GetCurrentProcess().SessionId);
@@ -73,7 +73,7 @@ internal static class Program
         pipe += "." + SlotReviewId;
 #endif
         string command = args.Length == 0 || review ? "--activate" : string.Join(' ', args);
-        if (command != "--activate" && args is not [DirectShellProjection.RunVerb, _, _, _]
+        if (command != "--activate" && args is not [DirectShellProjection.RunVerb or DirectShellService.MeasurementVerb, _, _, _]
             and not [DirectShellProjection.Previous or DirectShellProjection.Next, _])
         {
             Environment.ExitCode = 2;
@@ -142,20 +142,36 @@ internal static class Program
             var service = new ShellSession().CreateDirectService(scope, message => Trace.WriteLine(message));
 #elif LAUNCHER_DEVELOPMENT_VM
             var service = new ShellSession().CreateDirectService(store, scope, message => Trace.WriteLine(message));
+#elif LAUNCHER_UI_REVIEW
+            var reviewGate = new object();
+            var service = new DirectShellService(store, Path.Combine(directory, "shell", "direct-publication.json"),
+                appId, Environment.ProcessPath!, scope, (plan, record, _) =>
+                {
+                    record(plan);
+                    return new(DirectShellOutcome.Normal, DirectShellProjection.Describe(plan.Normal), BeginListSlots: 10);
+                }, action => { lock (reviewGate) return action(); });
 #else
             var service = CreateDisabledService(store, directory, appId, scope);
 #endif
             int activate = 0;
+            var activation = new object();
             DirectEditorWindow? window = null;
+            bool closing = false;
             void Activate()
             {
-                Interlocked.Exchange(ref activate, 1);
-                if (Volatile.Read(ref window) is { } current)
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (current.WindowState == WindowState.Minimized) current.WindowState = WindowState.Normal;
-                        current.Activate();
-                    });
+                lock (activation)
+                {
+                    if (closing) return;
+                    Interlocked.Exchange(ref activate, 1);
+                    if (window is { } current)
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            // A post queued before Close can become obsolete before it runs.
+                            if (closing) return;
+                            if (current.WindowState == WindowState.Minimized) current.WindowState = WindowState.Normal;
+                            current.Activate();
+                        });
+                }
             }
 
 #if LAUNCHER_GENERAL_SHELL_TEST
@@ -167,6 +183,7 @@ internal static class Program
 #else
             var dispatcher = new DirectCommandDispatcher(service, review ? _ => throw new InvalidOperationException() : ItemLauncher.Start, Activate);
 #endif
+            if (service.IsCurrentMeasurementCommand(command)) Activate();
             var initial = command == "--activate" ? dispatcher.Accept(request, command) :
                 ColdCommand.RunDirectAsync(command, request, dispatcher);
             if (initial is null) { Environment.ExitCode = 2; return; }
@@ -184,6 +201,19 @@ internal static class Program
                 (!review || (DirectCommandDispatcher.TryReadEnvelope(envelope, out _, out var verb) && verb == "--activate")) &&
                 dispatcher.AcceptEnvelope(envelope));
             var ipc = OpenIpc();
+            Task? pending = null;
+            void BeginShutdown()
+            {
+                if (pending is not null) return;
+                try { ipc.StopListening(); }
+                finally
+                {
+                    lock (activation) closing = true;
+                    pending = dispatcher.StopAccepting();
+                    service.StopPublishing();
+                }
+            }
+
             try
             {
                 var result = initial.GetAwaiter().GetResult();
@@ -211,11 +241,21 @@ internal static class Program
                         slots = new(new WindowsJumpListSlotRegistry(),
                             new(Path.Combine(slotDirectory, "slot-registry.json"), sid));
 #endif
-                        var editor = new DirectEditorWindow(store, service, appId, scope, review, slots, selectSlotScenario);
+#if LAUNCHER_UI_REVIEW || (LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST)
+                        slots!.MeasurementActive = () => service.ReadMeasurement().Session is not null;
+#elif LAUNCHER_DEVELOPMENT_VM
+                        string generalProfile = "JumpListLauncher.Avalonia.General";
+                        string generalState = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                            generalProfile, "shell", "direct-publication.json");
+                        slots!.MeasurementActive = () => DirectShellService.HasPersistedMeasurement(generalState);
+#endif
+                        var editor = new DirectEditorWindow(store, service, appId, scope, review, slots, selectSlotScenario,
+                            arguments => dispatcher.Accept(Guid.NewGuid(), arguments));
 #if LAUNCHER_GENERAL_SHELL_TEST
                         editor.RequireTestEligibility = shellSession.CheckTestStartup;
 #endif
-                        Volatile.Write(ref window, editor);
+                        editor.Closed += (_, _) => BeginShutdown();
+                        lock (activation) window = editor;
                         return editor;
                     })).UsePlatformDetect().StartWithClassicDesktopLifetime([]);
                 }
@@ -225,10 +265,13 @@ internal static class Program
             }
             finally
             {
-                service.StopPublishing();
-                var pending = dispatcher.StopAccepting();
-                ipc.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                pending.GetAwaiter().GetResult();
+                try { BeginShutdown(); }
+                finally
+                {
+                    // Both waits are independent of the dispatcher after the UI loop ends.
+                    try { ipc.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+                    finally { pending!.GetAwaiter().GetResult(); }
+                }
             }
         }
         finally { mutex.ReleaseMutex(); }

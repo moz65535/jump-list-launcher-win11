@@ -7,7 +7,7 @@ using Avalonia.Media;
 
 namespace Launcher.AvaloniaApp;
 
-internal sealed class JumpListSlotDialog : Window
+internal sealed partial class JumpListSlotDialog : Window
 {
     private const string FollowWindows = "Windowsの設定に従う";
     private const string Impact = "設定値が大きいほど表示できる項目数が増える傾向がありますが、設定値と実際の表示件数は一致しない場合があります。この設定は他のアプリのジャンプリストにも影響します。";
@@ -25,7 +25,9 @@ internal sealed class JumpListSlotDialog : Window
     private readonly Button undo = new() { Content = "直前の変更を元に戻す" };
     private SlotRegistryView? displayed;
 
-    internal JumpListSlotDialog(JumpListSlotSettings settings, bool review, Action<int>? selectScenario)
+    internal JumpListSlotDialog(JumpListSlotSettings settings, bool review, Action<int>? selectScenario,
+        DirectShellService? shell = null, Func<string, Task<DirectShellOutcome>?>? simulate = null,
+        Func<Task<DirectShellOutcome>>? prepareFake = null)
     {
         this.settings = settings;
         Title = "JumpList表示件数";
@@ -39,6 +41,7 @@ internal sealed class JumpListSlotDialog : Window
             rows.Children.Add(Line("UiReview の模擬値と模擬動作です。"));
 
         var details = new StackPanel { Spacing = 8, Children = { diagnostics, operationDetail } };
+        if (shell is not null) details.Children.Add(measurementDetails);
         if (selectScenario is not null)
         {
             selectScenario(0);
@@ -69,7 +72,7 @@ internal sealed class JumpListSlotDialog : Window
 
         foreach (var control in new Control[]
         {
-            Heading("実測表示件数"), Line("未測定"),
+            Heading("実測表示件数"), MeasurementControls(shell, simulate, prepareFake),
             Heading("表示件数の設定"), current, follow, specify, Buttons(input),
             Line("「Windowsの設定に従う」を選ぶと、このユーザーの個別設定を解除します。コンピューター全体に設定があれば、引き続き適用されることがあります。"),
             Line(Impact), status, feedback, Buttons(apply), Buttons(undo),
@@ -89,8 +92,8 @@ internal sealed class JumpListSlotDialog : Window
         follow.IsChecked = view.Values.User == SlotValue.Missing;
         specify.IsChecked = view.Values.User.State == SlotValueState.Dword;
         input.Text = view.Values.User.Number?.ToString(CultureInfo.InvariantCulture) ?? "";
-        follow.IsEnabled = specify.IsEnabled = input.IsEnabled = view.CanChange;
-        undo.IsEnabled = view.CanUndo;
+        follow.IsEnabled = specify.IsEnabled = input.IsEnabled = !measurementBlocksSettings && view.CanChange;
+        undo.IsEnabled = !measurementBlocksSettings && view.CanUndo;
         UpdateDraft();
         status.Text = StatusText(view);
         status.IsVisible = status.Text.Length > 0;
@@ -103,8 +106,7 @@ internal sealed class JumpListSlotDialog : Window
         {
             $"ユーザー設定（HKCU）：{DescribeTechnical(view.Values.User)}",
             $"システム設定（HKLM）：{DescribeTechnical(view.Values.System)}",
-            $"優先候補（過去の観測）：{DescribeTechnical(view.Values.Preferred)}",
-            "BeginListSlots 参考値：未取得"
+            $"優先候補（過去の観測）：{DescribeTechnical(view.Values.Preferred)}"
         };
         if (view.JournalError is { } error)
             lines.Add(error);
@@ -123,12 +125,13 @@ internal sealed class JumpListSlotDialog : Window
         if (view.Journal?.Undo is { } previous)
             lines.Add($"復元候補のユーザー設定：{DescribeTechnical(previous.Before.User)}");
         diagnostics.Text = string.Join(Environment.NewLine, lines);
+        RefreshMeasurement();
     }
 
     private void UpdateDraft()
     {
         input.IsVisible = specify.IsChecked == true;
-        apply.IsEnabled = displayed is { CanChange: true } view &&
+        apply.IsEnabled = !measurementBlocksSettings && displayed is { CanChange: true } view &&
             (input.IsVisible
                 ? !TryInput(out uint number) || view.Values.User != SlotValue.Dword(number)
                 : follow.IsChecked == true && view.Values.User != SlotValue.Missing);

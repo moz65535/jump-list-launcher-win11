@@ -22,7 +22,9 @@ internal enum DirectIpcReceipt { Unsubmitted, Rejected, Accepted, Unknown }
 
 internal sealed class AppIpc : IAsyncDisposable
 {
+    private readonly object admission = new();
     private readonly CancellationTokenSource stopping = new();
+    private bool stopped;
     private readonly Task listener;
     private readonly Action<Action> post;
     private readonly Action<IpcCommand> receive;
@@ -45,40 +47,52 @@ internal sealed class AppIpc : IAsyncDisposable
         {
             try
             {
-                await using var pipe = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1,
+                using var pipe = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-                await pipe.WaitForConnectionAsync(stopping.Token);
+                await pipe.WaitForConnectionAsync(stopping.Token).ConfigureAwait(false);
                 using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
                 requestTimeout.CancelAfter(TimeSpan.FromSeconds(2));
                 var buffer = new byte[acceptDirect is null ? 128 : 256]; var count = 0; var terminated = false;
                 while (count < buffer.Length)
                 {
-                    var n = await pipe.ReadAsync(buffer.AsMemory(count, 1), requestTimeout.Token);
+                    var n = await pipe.ReadAsync(buffer.AsMemory(count, 1), requestTimeout.Token).ConfigureAwait(false);
                     if (n == 0) break;
                     if (buffer[count] == (byte)'\n') { terminated = true; break; }
                     if (buffer[count] < 0x20 || buffer[count] > 0x7e) { count = buffer.Length; break; }
                     count++;
                 }
-                bool accepted = false;
-                if (terminated && !stopping.IsCancellationRequested)
-                {
-                    var message = Encoding.ASCII.GetString(buffer, 0, count);
-                    if (IpcCommand.TryParse(message, out var command) &&
-                        (acceptDirect is null || command.Verb == "activate"))
-                    {
-                        post(() => { if (Volatile.Read(ref disposed) == 0) receive(command); });
-                        accepted = true;
-                    }
-                    else if (acceptDirect is not null)
-                    {
-                        accepted = acceptDirect(message);
-                    }
-                }
-                await pipe.WriteAsync(new byte[] { accepted ? (byte)1 : (byte)0 }, stopping.Token);
+                bool accepted = terminated && TryAccept(Encoding.ASCII.GetString(buffer, 0, count));
+                await pipe.WriteAsync(new byte[] { accepted ? (byte)1 : (byte)0 }, stopping.Token)
+                    .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }
             catch (OperationCanceledException) { }
-            catch (IOException) when (!stopping.IsCancellationRequested) { }
+            catch (IOException) { }
+        }
+    }
+
+    private bool TryAccept(string message)
+    {
+        lock (admission)
+        {
+            if (stopped) return false;
+            if (IpcCommand.TryParse(message, out var command) &&
+                (acceptDirect is null || command.Verb == "activate"))
+            {
+                post(() => { if (Volatile.Read(ref disposed) == 0) receive(command); });
+                return true;
+            }
+            return acceptDirect?.Invoke(message) == true;
+        }
+    }
+
+    internal void StopListening()
+    {
+        lock (admission)
+        {
+            if (stopped) return;
+            stopped = true;
+            stopping.Cancel();
         }
     }
 
@@ -121,9 +135,9 @@ internal sealed class AppIpc : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        stopping.Cancel();
-        try { await listener; } catch (OperationCanceledException) { }
-        stopping.Dispose();
+        StopListening();
+        bool disposeSource = Interlocked.Exchange(ref disposed, 1) == 0;
+        try { await listener.ConfigureAwait(false); }
+        finally { if (disposeSource) stopping.Dispose(); }
     }
 }
