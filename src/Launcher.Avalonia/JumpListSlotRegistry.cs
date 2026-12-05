@@ -24,8 +24,9 @@ internal sealed class WindowsJumpListSlotRegistry : IJumpListSlotRegistry
 
     private static SlotValue Read(RegistryHive hive)
     {
-        using var root = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
-        int result = RegOpenKeyEx(root.Handle, KeyPath, 0, QueryValue | Registry64, out var opened);
+        // RegistryKey.Handle reopens predefined hives with write access. Open only the target key.
+        using var root = new SafeRegistryHandle((IntPtr)(int)hive, ownsHandle: false);
+        int result = RegOpenKeyEx(root, KeyPath, 0, QueryValue | Registry64, out var opened);
         using var key = opened;
         if (result == NotFound) return SlotValue.Missing;
         if (result != 0) throw new Win32Exception(result);
