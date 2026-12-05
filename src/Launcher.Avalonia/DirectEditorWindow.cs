@@ -435,13 +435,19 @@ internal sealed partial class DirectEditorWindow : Window
         {
             var updated = edit();
             updated.Validate();
-            if (draft == updated) return Task.CompletedTask;
-            draft = updated;
-            Message("未保存の編集があります。");
+            if (!SetDraft(updated)) return Task.CompletedTask;
         }
         catch (InvalidDataException ex) { Message(ex.Message); }
         Render();
         return Task.CompletedTask;
+    }
+
+    private bool SetDraft(DirectJumpListSettings updated)
+    {
+        if (draft == updated) return false;
+        draft = updated;
+        Message("未保存の編集があります。");
+        return true;
     }
 
     private IReadOnlyList<string> Palette => draft.EmojiPalette is { } custom ? custom : EmojiPalette.Defaults;
@@ -466,24 +472,48 @@ internal sealed partial class DirectEditorWindow : Window
         });
     }
 
-    private async Task AddCategory()
+    private Task AddCategory() => EditCategoryName();
+
+    private async Task EditCategoryName(OwnedCategory? category = null)
     {
-        if (await AskName("カテゴリを追加") is not { } name) return;
-        await Change(() =>
+        var list = Current;
+        DirectJumpListSettings? validated = null;
+        var newSelection = selection;
+
+        string? ValidateName(string name)
         {
-            var list = Current;
-            var category = OwnedCategory.Create(name);
-            selection = new(list.Id, category.Id);
-            return Replace(list with { Categories = list.Categories.Add(category) });
-        });
+            try
+            {
+                var added = category is null ? OwnedCategory.Create(name) : null;
+                var updatedList = added is null
+                    ? list.RenameCategory(category!.Id, name)
+                    : list with { Categories = list.Categories.Add(added) };
+                var updated = Replace(updatedList);
+                updated.Validate();
+                validated = updated;
+                if (added is not null) newSelection = new(list.Id, added.Id);
+                return null;
+            }
+            catch (InvalidDataException ex) { return ex.Message; }
+        }
+
+        var dialog = new EditDialog(category is null ? "カテゴリを追加" : "名称変更",
+            category?.Name ?? "", selectInitialName: true, palette: Palette, validateName: ValidateName);
+        if (!await dialog.ShowDialog<bool>(this) || validated is null) return;
+        selection = newSelection;
+        if (SetDraft(validated)) Render();
     }
 
     private async Task Rename()
     {
-        var category = Category;
-        if (await AskName("名称変更", category?.Name ?? Current.Name) is not { } name) return;
-        await Change(() => category is null ? draft.RenameJumpList(Current.Id, name) :
-            Replace(Current.RenameCategory(category.Id, name)));
+        if (Category is { } category)
+        {
+            await EditCategoryName(category);
+            return;
+        }
+
+        if (await AskName("名称変更", Current.Name) is not { } name) return;
+        await Change(() => draft.RenameJumpList(Current.Id, name));
     }
 
     private async Task DeleteCategory()
