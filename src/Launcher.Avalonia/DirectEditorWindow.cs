@@ -523,18 +523,19 @@ internal sealed partial class DirectEditorWindow : Window
             SetEntries(Entries.RemoveAt(index));
     }
 
+    internal void ShowLaunchError(string message) => Message(message);
+
     private Task Launch(int index)
     {
         if (!review && index >= 0 && Entries[index] is OwnedLink link)
         {
-            try
+            DirectLaunchFeedback.TryStart(DirectLaunch.From(link).ToItem(link.Id), item =>
             {
 #if LAUNCHER_GENERAL_SHELL_TEST
                 RequireTestEligibility();
 #endif
-                ItemLauncher.Start(DirectLaunch.From(link).ToItem(link.Id));
-            }
-            catch (Exception ex) { Message(ex.Message); }
+                ItemLauncher.Start(item);
+            }, ShowLaunchError);
         }
         return Task.CompletedTask;
     }

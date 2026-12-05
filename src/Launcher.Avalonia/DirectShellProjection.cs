@@ -1,20 +1,22 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using ShellInterop.Core.JumpLists;
 
 namespace Launcher.AvaloniaApp;
 
 internal sealed record DirectLaunch(string Target, string Arguments, string WorkingDirectory,
-    bool RunAsAdministrator, string? ShellParsingName, string? AppsFolderAumid, ItemIcon? CustomIcon)
+    bool RunAsAdministrator, string? ShellParsingName, string? AppsFolderAumid, ItemIcon? CustomIcon,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null)
 {
     internal static DirectLaunch From(OwnedLink link) => new(link.Target, link.Arguments,
-        link.WorkingDirectory, link.RunAsAdministrator, link.ShellParsingName, link.AppsFolderAumid, link.CustomIcon);
+        link.WorkingDirectory, link.RunAsAdministrator, link.ShellParsingName, link.AppsFolderAumid, link.CustomIcon, link.Name);
 
     internal string Token() => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(this)));
 
     internal Item ToItem(Guid id) => new()
     {
-        Id = id, Kind = "Task", Target = Target, Arguments = Arguments,
+        Id = id, Kind = "Task", Name = Name ?? "", Target = Target, Arguments = Arguments,
         WorkingDirectory = WorkingDirectory, RunAsAdministrator = RunAsAdministrator,
         ShellParsingName = ShellParsingName, AppsFolderAumid = AppsFolderAumid, CustomIcon = CustomIcon
     };

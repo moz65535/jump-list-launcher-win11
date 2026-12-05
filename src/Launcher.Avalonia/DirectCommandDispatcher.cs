@@ -2,7 +2,8 @@ namespace Launcher.AvaloniaApp;
 
 // A cold owner and its warm receiver can share this dispatcher. Request IDs are
 // retained for the owner's lifetime, so a response timeout cannot trigger a replay.
-internal sealed class DirectCommandDispatcher(DirectShellService service, Action<Item> start, Action activate)
+internal sealed class DirectCommandDispatcher(DirectShellService service, Action<Item> start, Action activate,
+    Action<string>? reportLaunchError = null)
 {
     private readonly object sync = new();
     private readonly Dictionary<Guid, (string Command, Task<DirectShellOutcome> Result)> requests = [];
@@ -47,7 +48,7 @@ internal sealed class DirectCommandDispatcher(DirectShellService service, Action
                         activate();
                         return DirectShellOutcome.Skipped;
                     }
-                    return service.Dispatch(arguments, start, requestId);
+                    return service.Dispatch(arguments, start, requestId, reportLaunchError);
                 }
                 catch (Exception)
                 {

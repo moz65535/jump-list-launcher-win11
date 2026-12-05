@@ -256,8 +256,18 @@ internal sealed partial class DirectShellService(
         try
         {
             var state = Read();
-            return state.Launches.TryGetValue(arguments, out var launch) &&
-                arguments.EndsWith(launch.Token(), StringComparison.Ordinal) ? launch.ToItem(id) : null;
+            if (!state.Launches.TryGetValue(arguments, out var launch) || launch is null ||
+                !arguments.EndsWith(launch.Token(), StringComparison.Ordinal)) return null;
+
+            // Older launch records omitted the name. Recover it only from the exact published link.
+            if (launch.Name is null)
+            {
+                var entry = state.Success?.Effective.SelectMany(block => block.Entries)
+                    .FirstOrDefault(entry => entry?.Arguments == arguments);
+                if (entry is null) return null;
+                launch = launch with { Name = entry.Title };
+            }
+            return launch.ToItem(id);
         }
         catch (Exception ex) when (IsStorageFailure(ex)) { return null; }
     }
@@ -267,15 +277,20 @@ internal sealed partial class DirectShellService(
         arguments == $"{DirectShellProjection.Next} {scope}" || TryReadLink(arguments, out _) ||
         TryReadMeasurement(arguments, out _, out _);
 
-    internal DirectShellOutcome Dispatch(string arguments, Action<Item> start, Guid requestId = default)
+    internal DirectShellOutcome Dispatch(string arguments, Action<Item> start, Guid requestId = default,
+        Action<string>? reportLaunchError = null)
     {
         if (TryReadMeasurement(arguments, out var session, out var number))
             return HandleMeasurement(session, number, requestId);
         if (arguments == $"{DirectShellProjection.Previous} {scope}") return Navigate(false);
         if (arguments == $"{DirectShellProjection.Next} {scope}") return Navigate(true);
-        if (Resolve(arguments) is not { } item) return DirectShellOutcome.Rejected;
-        start(item);
-        return DirectShellOutcome.Launched;
+        if (Resolve(arguments) is not { } item)
+        {
+            DirectLaunchFeedback.Report(reportLaunchError, DirectLaunchFeedback.Unresolved);
+            return DirectShellOutcome.Rejected;
+        }
+        return DirectLaunchFeedback.TryStart(item, start, reportLaunchError)
+            ? DirectShellOutcome.Launched : DirectShellOutcome.Unknown;
     }
 
     private bool TryReadLink(string arguments, out Guid id)

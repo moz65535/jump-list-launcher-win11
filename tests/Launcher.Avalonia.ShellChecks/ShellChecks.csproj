@@ -8,6 +8,7 @@
     <Compile Include="..\..\src\Launcher.Avalonia\DirectJumpListSettings.cs" Link="DirectJumpListSettings.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectJumpListStore.cs" Link="DirectJumpListStore.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectShellProjection.cs" Link="DirectShellProjection.cs" />
+    <Compile Include="..\..\src\Launcher.Avalonia\DirectLaunchFeedback.cs" Link="DirectLaunchFeedback.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectShellService.cs" Link="DirectShellService.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\DirectSlotMeasurement.cs" Link="DirectSlotMeasurement.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\JumpListSlotSettings.cs" Link="JumpListSlotSettings.cs" />

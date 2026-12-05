@@ -111,6 +111,8 @@ internal static class Program
         instance += "." + SlotReviewId;
 #endif
         using var mutex = new Mutex(true, @"Local\" + instance, out bool owner);
+        bool itemCommand = args is [DirectShellProjection.RunVerb, _, _, _];
+        string? coldLaunchError = null;
         var request = Guid.NewGuid();
         if (!owner)
         {
@@ -123,6 +125,8 @@ internal static class Program
             if (receipt != DirectIpcReceipt.Unsubmitted || !TryAcquire(mutex))
             {
                 Environment.ExitCode = receipt == DirectIpcReceipt.Accepted ? 0 : 1;
+                if (itemCommand && receipt == DirectIpcReceipt.Rejected)
+                    DirectLaunchFeedback.ShowColdError(DirectLaunchFeedback.Refused);
                 return;
             }
             // No bytes were submitted. Only the next elected owner may handle this request.
@@ -157,6 +161,26 @@ internal static class Program
             var activation = new object();
             DirectEditorWindow? window = null;
             bool closing = false;
+            void ReportLaunchError(string message)
+            {
+                lock (activation)
+                {
+                    if (closing) return;
+                    if (window is not { } current)
+                    {
+                        coldLaunchError ??= message;
+                        return;
+                    }
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (closing) return;
+                        current.ShowLaunchError(message);
+                        if (current.WindowState == WindowState.Minimized) current.WindowState = WindowState.Normal;
+                        current.Activate();
+                    });
+                }
+            }
+
             void Activate()
             {
                 lock (activation)
@@ -179,14 +203,19 @@ internal static class Program
             {
                 shellSession.CheckTestStartup();
                 ItemLauncher.Start(item);
-            }, Activate);
+            }, Activate, ReportLaunchError);
 #else
-            var dispatcher = new DirectCommandDispatcher(service, review ? _ => throw new InvalidOperationException() : ItemLauncher.Start, Activate);
+            var dispatcher = new DirectCommandDispatcher(service, review ? _ => throw new InvalidOperationException() : ItemLauncher.Start, Activate, ReportLaunchError);
 #endif
             if (service.IsCurrentMeasurementCommand(command)) Activate();
             var initial = command == "--activate" ? dispatcher.Accept(request, command) :
                 ColdCommand.RunDirectAsync(command, request, dispatcher);
-            if (initial is null) { Environment.ExitCode = 2; return; }
+            if (initial is null)
+            {
+                if (itemCommand) coldLaunchError = DirectLaunchFeedback.Refused;
+                Environment.ExitCode = 2;
+                return;
+            }
 
             AppIpc OpenIpc() => new(pipe, action => action(), _ =>
             {
@@ -255,7 +284,15 @@ internal static class Program
                         editor.RequireTestEligibility = shellSession.CheckTestStartup;
 #endif
                         editor.Closed += (_, _) => BeginShutdown();
-                        lock (activation) window = editor;
+                        lock (activation)
+                        {
+                            window = editor;
+                            if (coldLaunchError is { } message)
+                            {
+                                editor.ShowLaunchError(message);
+                                coldLaunchError = null;
+                            }
+                        }
                         return editor;
                     })).UsePlatformDetect().StartWithClassicDesktopLifetime([]);
                 }
@@ -274,7 +311,11 @@ internal static class Program
                 }
             }
         }
-        finally { mutex.ReleaseMutex(); }
+        finally
+        {
+            mutex.ReleaseMutex();
+            if (coldLaunchError is { } message) DirectLaunchFeedback.ShowColdError(message);
+        }
     }
     private static bool TryAcquire(Mutex mutex)
     {

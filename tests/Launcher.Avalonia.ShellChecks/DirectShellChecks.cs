@@ -109,12 +109,71 @@ internal static partial class DirectShellChecks
         Require(dispatcher.Accept(Guid.NewGuid(), arguments) is null &&
             dispatcher.Accept(request, arguments) is null, "shutdown rejects new and duplicate requests");
         CheckDirectPipe(service, arguments).GetAwaiter().GetResult();
+        CheckLaunchFeedback(root, service, task, arguments, scope, appId, executable, store);
         CheckFaultsAndRemovals(root, scope, executable, appId, task, categoryItem);
         CheckPlannedPublication(root, scope, executable, appId);
         CheckDeleteConflict(root, scope, executable, appId);
         CheckPendingDelete(root, scope, executable, appId);
         CheckEditing(root, scope, executable, appId);
         Console.WriteLine("PASS: DirectShell projection, history, journal, navigation, deletion, simulated logs and dispatch");
+    }
+
+    private static void CheckLaunchFeedback(string root, DirectShellService service, OwnedLink task, string arguments,
+        string scope, string appId, string executable, DirectJumpListStore store)
+    {
+        var messages = new List<string>();
+        var draft = task with { Name = "Draft name", Arguments = "draft arguments" };
+        var item = DirectLaunch.From(draft).ToItem(draft.Id);
+        int launches = 0;
+        void Start(Item value) => ItemLauncher.Start(value, info =>
+        {
+            Require(info.FileName == task.Target && info.Arguments == value.Arguments, "target and arguments reach fake start");
+            launches++;
+        });
+        Require(item.Name == draft.Name && item.Target == task.Target && item.Arguments == draft.Arguments &&
+            DirectLaunchFeedback.TryStart(item, Start, messages.Add) && launches == 1, "editor draft reaches fake start");
+        item.Name = "";
+        Require(!DirectLaunchFeedback.TryStart(item, Start, messages.Add) && launches == 1 &&
+            messages.Single().Contains("起動データ"), "editor invalid launch data rejected and reported");
+
+        messages.Clear();
+        var warm = new DirectCommandDispatcher(service, value =>
+        {
+            Require(value.Name == task.Name && value.Arguments == "one", "warm uses published item");
+            throw new System.ComponentModel.Win32Exception(5, "internal detail");
+        }, () => { }, messages.Add);
+        var id = Guid.NewGuid();
+        Require(warm.AcceptEnvelope($"direct-v1 {id:N} {arguments}") &&
+            warm.Accept(id, arguments)!.Result == DirectShellOutcome.Unknown &&
+            messages.Single().Contains(task.Name) && messages[0].Contains("アクセス") &&
+            !messages[0].Contains("internal detail"), "warm receipt is independent from launch failure");
+        Require(warm.Accept(id, arguments)!.Result == DirectShellOutcome.Unknown && messages.Count == 1,
+            "retrying the receipt cannot duplicate the notification");
+        var foreign = arguments.Replace(scope, Guid.NewGuid().ToString("N"), StringComparison.Ordinal);
+        Require(warm.Accept(Guid.NewGuid(), foreign) is null && messages.Count == 1, "foreign scope is refused at admission");
+
+        messages.Clear();
+        var cold = new DirectCommandDispatcher(service, Start, () => { }, messages.Add);
+        Require(ColdCommand.RunDirectAsync(arguments, Guid.NewGuid(), cold)!.Result == DirectShellOutcome.Launched &&
+            launches == 2 && messages.Count == 0, "cold success reaches fake start without feedback");
+        var missing = arguments[..^64] + new string('0', 64);
+        Require(ColdCommand.RunDirectAsync(missing, Guid.NewGuid(), cold)!.Result == DirectShellOutcome.Rejected &&
+            launches == 2 && messages.Single() == DirectLaunchFeedback.Unresolved, "cold missing publication is reported");
+        cold.StopAccepting().GetAwaiter().GetResult();
+        Require(ColdCommand.RunDirectAsync(arguments, Guid.NewGuid(), cold) is null, "cold dispatcher stops accepting");
+
+        var legacy = DirectLaunch.From(task) with { Name = null };
+        string oldArgs = arguments[..^64] + legacy.Token();
+        string oldState = Path.Combine(root, "legacy-launch.json");
+        var published = new DirectPublication(Guid.NewGuid(), Guid.NewGuid(), "previous", DateTimeOffset.UtcNow,
+            DirectShellOutcome.Normal, [new(null, [null, new(task.Name, oldArgs, null, 0)])], [], null);
+        File.WriteAllText(oldState, System.Text.Json.JsonSerializer.Serialize(new DirectShellDocument(
+            1, scope, appId, new() { [oldArgs] = legacy }, [], published)));
+        var legacyService = new DirectShellService(store, oldState, appId, executable, scope,
+            (_, _, _) => throw new InvalidOperationException("launch must not publish"), action => action());
+        Require(legacyService.Resolve(oldArgs) is { } resolved && resolved.Name == task.Name &&
+            resolved.Target == task.Target, "old arguments recover title from exact confirmed entry");
+        Console.WriteLine("PASS: editor launch validation, warm feedback and deduplication, cold dispatch, legacy title and scope");
     }
 
     private static async Task CheckDirectPipe(DirectShellService service, string arguments)
