@@ -1,7 +1,7 @@
 # JumpList Launcher Avalonia の設計判断
 
 2026-12-02、APP-30-DESIGN-DECISIONS01 でユーザーが確定した方針を記録する。
-`ACTIVE` は適用中の設計判断。`RETIRED_PENDING_REMOVAL` は廃止決定済みでコード撤去待ちを示す。 `RETIRED` はコード撤去済みを示す。
+`ACTIVE` は適用中の設計判断。`RETIRED_PENDING_REMOVAL` は廃止決定済みでコード撤去待ちを示す。 `RETIRED` はコード撤去済み、`SUPERSEDED` は後継判断に置き換え済みを示す。
 
 ## DEC-001 独自 Setup の廃止
 
@@ -10,7 +10,7 @@
 - 独自 Setup は正式な配布方式として使用しない。Setup と専用 SetupChecks は撤去対象とする。
 - 独自の install／update／restore の追加開発は禁止する。残存コードは現行仕様として扱わない。
 - 廃止済み Setup との整合性確保を目的とする製品側の追加実装も行わない。
-- Advanced Installer Freeware Simple MSI は旧 General で採用され、検証実績がある。現行 APP-30 には未導入で、現行版での動作は未確認。現行版のインストーラー整備は別工程とする。
+- Advanced Installer Freeware Simple MSI は旧 General で採用され、検証実績がある。現行 APP-30 のインストーラー採用方針は DEC-009 を参照。
 
 ## DEC-002 DevelopmentVm の廃止
 
@@ -67,13 +67,24 @@
 
 ## DEC-008 General の MSI 配布と更新時の JumpList
 
-状態 **ACTIVE**（APP-15 の採用方針、2026-12-06 のユーザー再確認）
+状態 **SUPERSEDED**（APP-15 の採用方針、2026-12-06 のユーザー再確認。2026-12-07 に DEC-009 へ移行。以下は当時の判断）
 
 - General の MSI には Advanced Installer Freeware Simple を使用する。
 - MSI 更新では設定と登録アイテムを保持する。データの保持は後続の実機検証の合格条件とする。
 - 更新後に Windows Shell の JumpList が表示されなくなる場合がある。既知の仕様として許容し、更新前後の表示維持は合格条件に含めない。必要な場合は利用者がアプリの「JumpListに反映」を実行して再発行する。
 - 消失の原因調査・再現検証・防止策・自動復旧は対象外。表示維持を目的とした RemoveExistingProducts の順序変更、MSI の直接書き換え、独自 CustomAction は行わない。
 - タスクバーピンの扱いに関する追加仕様はここでは定めない。現行 APP-30 の MSI 作成と実機検証は後続工程とする。
+
+## DEC-009 General の Inno Setup 採用
+
+状態 **ACTIVE**（2026-12-07、APP-30-INNOSETUP-ADOPT01）
+
+- General の正式インストーラーには Inno Setup 7.1.1 を採用する。Advanced Installer を今後の標準採用対象から外し、過去の成果物と検証記録は保全する。独自 Setup は DEC-001 の廃止を維持する。NSIS は採用せず、MSI 形式は必須としない。
+- Inno Setup の標準機能を優先し、Pascal Script は必要最小限に留める。外部プラグインと独自補助 EXE は不要。ISS を Git で管理し、ISCC による無人ビルドを標準とする。[ビルド手順](../installer/inno/README.md)を参照。
+- 根拠は APP-30-INNOSETUP-POC01、APP-30-INNOSETUP-POC01-UNINSTALL01、および APP-30-INNOSETUP-VM-VERIFY01 の実機検証 7 大項目 PASS。非昇格導入、配置と LNK／AUMID、設定保持更新、各アンインストール経路と削除失敗時の通知を確認した。
+- 同一 AppId で上書き更新し、設定・登録アイテム等を保持する。AUMID と正式配置先も維持する。更新後の JumpList 表示消失は許容し、必要時は利用者が「JumpListに反映」で再発行する。表示消失の防止・再現試験・自動再発行／復旧、および旧 MSI からの移行処理は要求しない。
+- 独自の削除エンジンは追加しない。選択式の完全アンインストールを含む運用仕様は [Launcher.Avalonia README](../src/Launcher.Avalonia/README.md) を参照。
+- 正式公開・第三者への再配布は保留し、公式ライセンス、アプリと同梱資産の配布条件、通知と署名の扱いを別工程で確認する。
 
 ## 根拠資料
 

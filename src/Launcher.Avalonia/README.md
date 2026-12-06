@@ -12,7 +12,29 @@ PowerShell スクリプトは PowerShell 7（`pwsh`）で実行します。
 
 [設計判断](../../docs/DESIGN-DECISIONS.md) に従い、製品と VM の実環境検証には同じ General を使用します。DevelopmentVm、GeneralShellTest、独自 Setup と専用 SetupChecks は APP-30-BUILD-MODE-CLEANUP01 で撤去しました。
 
-General の MSI には Advanced Installer Freeware Simple を使用します（DEC-008）。旧 General に採用・検証実績があり、現行 APP-30 の MSI 作成と検証は後続工程です。結果不明時の通常編集・設定保存の設計方針も別工程で確認します（DEC-005）。
+General の正式インストーラーには Inno Setup 7.1.1 を採用しました（DEC-009）。生成方法は [Inno Setup ビルド手順](../../installer/inno/README.md) を参照してください。結果不明時の通常編集・設定保存の設計方針は別工程で確認します（DEC-005）。
+
+## General のインストール・更新・削除
+
+| 項目 | 仕様 |
+|---|---|
+| 製品名／Publisher | JumpList Launcher Avalonia ／ Moz |
+| Inno Setup AppId | `{A762261D-1DCA-4BB5-B481-0249DB892456}` |
+| AUMID | `Moz.JumpListLauncher.Avalonia.General` |
+| 正式配備先 | `%LOCALAPPDATA%\Programs\JumpListLauncher.Avalonia.General\app`（固定） |
+| 製品データ | `%LOCALAPPDATA%\JumpListLauncher.Avalonia.General` |
+| 正式ショートカット | 現ユーザーのスタートメニュー Programs に `JumpList Launcher Avalonia.lnk` を作成 |
+| 起動 | `Launcher.Avalonia.exe`、引数なし、作業ディレクトリは EXE の親 |
+| 対象とインストール範囲 | Windows 11 x64、per-user、非昇格、日本語のインストール・アンインストール UI |
+| 製品形式とランタイム | .NET 10 Framework-dependent、`Microsoft.NETCore.App` 10.x x64 が必要 |
+
+**更新:** Launcher を正常終了し、同一 AppId のセットアップで上書き更新します。設定・登録アイテム等は保持します。同一製品系列では AppId、AUMID、正式配備先を維持します。更新後に JumpList が消失した場合は、アプリの「JumpListに反映」で再発行できます。
+
+**通常・サイレントアンインストール:** 製品ファイル、正式 LNK、アンインストール登録を削除し、製品データを保持します。削除オプションは既定で OFF です。再インストール時に保存済みの設定と登録アイテムを再利用できます。
+
+**完全アンインストール:** Launcher の正常終了を前提とし、削除オプションを明示的に ON にしたうえで標準の削除確認にも同意した場合に限り、製品専用データ領域を削除します。Inno Setup 標準の `DelTree` と必要最小限のパス確認を使い、再解析ポイント経由の領域外削除を防ぎます。登録アイテムのリンク先実体、他アプリ・他構成・他ユーザーのデータ、Windows 共通設定・共通キャッシュは削除対象外です。意図的な並行プロセスによるパス置換競合への完全耐性は要件外です。
+
+**キャンセル・削除失敗:** 確認までにキャンセルした場合は削除を始めず、チェック状態は次回に引き継ぎません。製品データの削除に失敗した場合は残存の可能性を通知し、通常の製品削除は可能な限り完了させます。残存警告の後に表示される標準の完了メッセージは、製品の標準管理資産の削除完了を示します。
 
 ## ビルドモード（APP-14E-03）
 
@@ -21,9 +43,7 @@ General の MSI には Advanced Installer Freeware Simple を使用します（D
 - `-p:LauncherShellMode=General` は一般配布向けです。Shell 操作は非昇格の対話セッションで、現在のユーザー・セッション、General の AUMID `Moz.JumpListLauncher.Avalonia.General`、保存済み設定を確認して実行します。削除は有効な成功履歴と明示確認が必要です。自動同期は毎起動 OFF です。Launcher 未起動時の JumpList `--next` / `--previous` は、そのプロセスが単発 Owner となり、ウィンドウを出さずにセット（複数カテゴリ）またはグループを移動・保存し、自動同期の設定に関係なく明示的に Shell 更新して終了します（失敗時は終了コード 1 と `run-item-errors.log`）。
 - `-p:LauncherShellMode=UiReview` は画面確認用です。発行・測定は Fake 経路を使い、General とプロファイル・mutex・IPC を分離します。
 
-General のインストール先は選択できます。アプリは EXE の配置場所で起動や Shell 操作の可否を判定しません。JumpList の項目には実行中の Launcher EXE を起動先として設定します。MSI は現在のユーザーの Programs フォルダーに、General の AUMID を持つ `JumpList Launcher Avalonia.lnk` を作成します。リンクは Launcher EXE を引数なしで起動し、作業ディレクトリは EXE の親です。リンクの有無や属性はアプリの Shell 操作の許可条件に含まれません。
-
-**更新時の既知の制約:** MSI アップグレード後、Windows のカスタム JumpList 項目が表示されなくなる場合があります。更新時は設定と登録アイテムを保持します。JumpList が表示されない場合は、アプリを起動し、メイン画面の「JumpListに反映」を押して再発行してください。更新後の JumpList の表示維持は MSI 検証の合格条件に含めません。
+アプリは EXE の配置場所や正式ショートカットの有無・属性を Shell 操作の許可条件に含めません。JumpList の項目には実行中の Launcher EXE を起動先として設定します。
 
 General は旧 Setup の `owner.json` と `operation.lock` による所有確認を行わず、旧 `deployment.json` が残っていても Shell 操作を拒否しません。設定保存と Shell 操作にはユーザー単位の Mutex を使い、設定保存前に改訂を照合します。Shell 操作が未実行、または状態不変と確認できた失敗では、その操作の journal を終了して再試行できます。結果が不明な場合や Publisher の停止を確認できない場合は `shell/shell-operation.json` を保持し、Shell 変更と設定保存を停止します。GUI 起動と設定読み込みは可能です。設定保存が一時的な競合で保留された場合は編集内容を画面に保持し、「設定の保存を再試行」から保存できます。
 

@@ -1,0 +1,37 @@
+# General インストーラーのビルド
+
+[公式ダウンロード](https://jrsoftware.org/inno-setup/downloads)から入手した Inno Setup 7.1.1 の `ISCC.exe` を PowerShell 7 から使用します。入力は General の Release / win-x64 / .NET 10 Framework-dependent の発行物一式です。製品の識別子・必要ランタイム・更新と削除の仕様は [Launcher.Avalonia README](../../src/Launcher.Avalonia/README.md) を参照してください。
+
+## 作業領域
+
+リポジトリ外に空の作業領域を用意し、次の構成にします。`payload` には発行ディレクトリの中身を階層ごとコピーします。既存の発行物を使う場合は由来とチェックサムを確認します。
+
+```text
+<作業領域>/
+  installer/JumpListLauncher.Avalonia.iss
+  payload/Launcher.Avalonia.exe
+  payload/…（その他の発行ファイル）
+  output/
+```
+
+リポジトリの `installer/inno/JumpListLauncher.Avalonia.iss` を `installer/` にそのままコピーします。ISS の `..\payload\*` と `..\output` は ISS のあるディレクトリから解決されます。
+
+## CLI ビルド
+
+作業領域をカレントディレクトリとして実行します。次の例は前工程で成功した ISCC オプションと更新検証用のバージョン指定を組み合わせたものです。今回の採用工程では再実行していません。
+
+```powershell
+$version = '1.0.1'
+& 'C:\Program Files\Inno Setup 7\ISCC.exe' --no-ide-signtools --no-signing --messages-jsonl "--define=InstallerVersion=$version" '.\installer\JumpListLauncher.Avalonia.iss'
+if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
+
+$installer = ".\output\JumpListLauncher.Avalonia-win-x64-$version-setup.exe"
+Get-Item -LiteralPath $installer -ErrorAction Stop
+Get-FileHash -LiteralPath $installer -Algorithm SHA256 -ErrorAction Stop
+```
+
+`InstallerVersion` はセットアップのバージョンです。指定省略時は ISS の既定値 `1.0.0` になります。更新用のビルドでも同一製品系列の AppId、AUMID、正式配備先を維持します。
+
+## 正式配布前の確認
+
+前工程で個人・非商用開発での利用条件を確認し、ISCC のログに `Non-commercial use only` が出力されました。正式公開・第三者への再配布は保留中です。生成インストーラーの再配布条件、アプリ本体の配布条件、依存ライブラリのライセンス原文、著作権表示・第三者通知、ネイティブ資産の通知要件、署名・公開時の扱いを別工程で確認します。
