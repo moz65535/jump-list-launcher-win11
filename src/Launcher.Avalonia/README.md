@@ -12,7 +12,7 @@ PowerShell スクリプトは PowerShell 7（`pwsh`）で実行します。
 
 [設計判断](../../docs/DESIGN-DECISIONS.md) に従い、製品と VM の実環境検証には同じ General を使用します。DevelopmentVm、GeneralShellTest、独自 Setup と専用 SetupChecks は APP-30-BUILD-MODE-CLEANUP01 で撤去しました。
 
-以下の MSI の説明は旧 General の採用・検証実績に関するものです。現行 APP-30 への MSI 導入と検証は別工程です。結果不明時の通常編集・設定保存の設計方針も別工程で確認します（DEC-005）。
+General の MSI には Advanced Installer Freeware Simple を使用します（DEC-008）。旧 General に採用・検証実績があり、現行 APP-30 の MSI 作成と検証は後続工程です。結果不明時の通常編集・設定保存の設計方針も別工程で確認します（DEC-005）。
 
 ## ビルドモード（APP-14E-03）
 
@@ -23,7 +23,7 @@ PowerShell スクリプトは PowerShell 7（`pwsh`）で実行します。
 
 General のインストール先は選択できます。アプリは EXE の配置場所で起動や Shell 操作の可否を判定しません。JumpList の項目には実行中の Launcher EXE を起動先として設定します。MSI は現在のユーザーの Programs フォルダーに、General の AUMID を持つ `JumpList Launcher Avalonia.lnk` を作成します。リンクは Launcher EXE を引数なしで起動し、作業ディレクトリは EXE の親です。リンクの有無や属性はアプリの Shell 操作の許可条件に含まれません。
 
-**更新時の既知の制約:** MSI アップグレード後、Windows のカスタム JumpList 項目が表示されなくなる場合があります。設定と登録アイテムは保持されるため、アプリを起動して「JumpList に反映」を実行すると復旧できます。原因は特定していません。更新後の自動復旧は実装していません。
+**更新時の既知の制約:** MSI アップグレード後、Windows のカスタム JumpList 項目が表示されなくなる場合があります。更新時は設定と登録アイテムを保持します。JumpList が表示されない場合は、アプリを起動し、メイン画面の「JumpListに反映」を押して再発行してください。更新後の JumpList の表示維持は MSI 検証の合格条件に含めません。
 
 General は旧 Setup の `owner.json` と `operation.lock` による所有確認を行わず、旧 `deployment.json` が残っていても Shell 操作を拒否しません。設定保存と Shell 操作にはユーザー単位の Mutex を使い、設定保存前に改訂を照合します。Shell 操作が未実行、または状態不変と確認できた失敗では、その操作の journal を終了して再試行できます。結果が不明な場合や Publisher の停止を確認できない場合は `shell/shell-operation.json` を保持し、Shell 変更と設定保存を停止します。GUI 起動と設定読み込みは可能です。設定保存が一時的な競合で保留された場合は編集内容を画面に保持し、「設定の保存を再試行」から保存できます。
 
@@ -31,7 +31,11 @@ General は旧 Setup の `owner.json` と `operation.lock` による所有確認
 
 Avalonia の中間・最終出力は `obj/<モード>/` と `bin/<モード>/` に分かれます。ShellChecks は General を既定かつ唯一の対応モードとします。
 
-General では Launcher 自身のデバッグシンボル生成と、NuGet 依存からの PDB ファイルのコピーを引き続き抑止します。配布 DLL の CodeView（RSDS）の PDB パスにローカルの絶対パスが含まれないことを配布物の検査で確認します。旧 `0.2.0-preview.1` 向けの `ShellInterop.Core` / `ShellInterop.JumpList` の許容例外は廃止しました（`0.2.0-preview.2` の CodeView は `/_/src/...` の決定論的パスです）。例外は他の依存 DLL にも設けません。
+General では Launcher 自身のデバッグシンボル生成と、NuGet 依存からの PDB ファイルのコピーを引き続き抑止します。発行物に不要な PDB、自プロジェクトの不要なローカル絶対パス、認証情報・秘密情報、開発環境固有の設定、VM 承認情報、不要なログ・試験データ・検証専用資産が含まれていないことを確認します。旧 0.2.0-preview.1 向けの ShellInterop.Core / ShellInterop.JumpList の個別例外は廃止済みです。
+
+正規の依存ライブラリや .NET AppHost に元から含まれる CodeView（RSDS）などのデバッグ参照情報は、正規の上流資産との対応と整合性を確認し、今回の開発環境の情報が混入せず、機密情報・個人情報等に懸念がない場合に限り許容します。参照先が絶対パスであることだけでは不合格としません。
+
+発行物の由来・整合性・再現性を優先し、デバッグ参照情報の除去のみを目的とした上流 DLL・AppHost の直接改変、上流パッケージの独自再ビルド、依存パッケージの変更、製品の再発行は行いません。
 
 ## 過去の開発記録（廃止済み専用 VM）
 

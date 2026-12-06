@@ -65,6 +65,16 @@
 - General と UiReview は計数と復旧の処理を共有する。Explorer の描画、既存ピンからの warm／cold 起動、実 Shell／レジストリと VM での測定・異常終了復旧は未検証。UiReview の画面操作はユーザー確認待ち。
 - 根拠は 2026-12-02 のユーザー決定、ShellInterop の SHELL-DD-001、および [preview.5 正式リリース](https://github.com/moz65535/ShellInterop.Core/releases/tag/jumplist/v0.2.0-preview.5) と引き継ぎ（SHELL-JL-COUNT-LIMIT-REMOVE01-RELEASE-DOC-CLOSE01）。
 
+## DEC-008 General の MSI 配布と更新時の JumpList
+
+状態 **ACTIVE**（APP-15 の採用方針、2026-12-06 のユーザー再確認）
+
+- General の MSI には Advanced Installer Freeware Simple を使用する。
+- MSI 更新では設定と登録アイテムを保持する。データの保持は後続の実機検証の合格条件とする。
+- 更新後に Windows Shell の JumpList が表示されなくなる場合がある。既知の仕様として許容し、更新前後の表示維持は合格条件に含めない。必要な場合は利用者がアプリの「JumpListに反映」を実行して再発行する。
+- 消失の原因調査・再現検証・防止策・自動復旧は対象外。表示維持を目的とした RemoveExistingProducts の順序変更、MSI の直接書き換え、独自 CustomAction は行わない。
+- タスクバーピンの扱いに関する追加仕様はここでは定めない。現行 APP-30 の MSI 作成と実機検証は後続工程とする。
+
 ## 根拠資料
 
 - APP-30-BUILD-MODE-AUDIT01 は各構成と製品 General への集約案を整理した初回監査。独自 Setup／SetupChecks の維持案は APP-30-BUILD-MODE-AUDIT02 の依存関係再監査・改訂案と今回の決定により更新された。
