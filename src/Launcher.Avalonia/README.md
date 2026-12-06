@@ -1,7 +1,6 @@
 # Launcher.Avalonia
 
-Avalonia と ShellChecks は、nuget.org で公開された `ShellInterop.Core` と `ShellInterop.JumpList` の
-`0.2.0-preview.2` を PackageReference で参照します。ShellInterop の隣接ソースは不要で、
+Avalonia と ShellChecks は、nuget.org で公開された `ShellInterop.Core` と `ShellInterop.JumpList` （それぞれ `0.2.0-preview.2` と `0.2.0-preview.5`）を PackageReference で参照します。ShellInterop の隣接ソースは不要で、
 通常の `dotnet restore` / `dotnet build` で取得・ビルドできます。
 廃止済み: `ShellInteropSourceRoot` の指定と、隣接する `windows-shell-core-public-candidate` の探索・ProjectReference。
 .NET 10 SDK を使い、各プロジェクトのディレクトリで `dotnet --version` が 10.0 系を返すことを確認します。
@@ -11,7 +10,7 @@ PowerShell スクリプトは PowerShell 7（`pwsh`）で実行します。
 
 ## 現行 APP-30 の設計方針
 
-[設計判断](../../docs/DESIGN-DECISIONS.md) に従い、製品と VM の実環境検証には同じ General を使用します。DevelopmentVm、GeneralShellTest、独自 Setup と専用 SetupChecks は廃止決定済みで、コード撤去待ちです。以下の専用モード、専用 VM ゲート、SetupChecks の説明は残存構成の参照用です。
+[設計判断](../../docs/DESIGN-DECISIONS.md) に従い、製品と VM の実環境検証には同じ General を使用します。DevelopmentVm、GeneralShellTest、独自 Setup と専用 SetupChecks は APP-30-BUILD-MODE-CLEANUP01 で撤去しました。
 
 以下の MSI の説明は旧 General の採用・検証実績に関するものです。現行 APP-30 への MSI 導入と検証は別工程です。結果不明時の通常編集・設定保存の設計方針も別工程で確認します（DEC-005）。
 
@@ -19,9 +18,8 @@ PowerShell スクリプトは PowerShell 7（`pwsh`）で実行します。
 
 `dotnet build src/Launcher.Avalonia/Launcher.Avalonia.csproj -c Debug` は既定の `Disabled` ビルドです。実 Shell 操作は無効です。Debug／Release と次のモード指定は独立しています。
 
-- `-p:LauncherShellMode=DevelopmentVm` は承認済みの専用 VM 用です。既存の `VmGate.local.json` をビルド時に必要とします。実 Shell 操作には `--shell-vm` 起動と GATE1 の通過が必要です。
 - `-p:LauncherShellMode=General` は一般配布向けです。Shell 操作は非昇格の対話セッションで、現在のユーザー・セッション、General の AUMID `Moz.JumpListLauncher.Avalonia.General`、保存済み設定を確認して実行します。削除は有効な成功履歴と明示確認が必要です。自動同期は毎起動 OFF です。Launcher 未起動時の JumpList `--next` / `--previous` は、そのプロセスが単発 Owner となり、ウィンドウを出さずにセット（複数カテゴリ）またはグループを移動・保存し、自動同期の設定に関係なく明示的に Shell 更新して終了します（失敗時は終了コード 1 と `run-item-errors.log`）。
-- `-p:LauncherShellMode=GeneralShellTest` は使い捨て Windows の限定試験専用です。実操作の候補にするにはビルド時に `-p:GeneralShellTestGuestSid=<専用標準ユーザーの SID>` と `-p:GeneralShellTestGuestSessionId=<実測した対話 SessionId>` を指定します。SessionId は先頭ゼロのない正の Int32 が必須です。SID 未指定時と、SID または SessionId が実行環境と一致しない場合は実操作を拒否します。ゲストの正式配置、専用リンク、設定、owner と、owner と同じディレクトリに事前作成した通常ファイル `operation.lock` が必要です。Shell 更新は明示操作だけです。削除・再表示・自動同期は無効です。
+- `-p:LauncherShellMode=UiReview` は画面確認用です。発行・測定は Fake 経路を使い、General とプロファイル・mutex・IPC を分離します。
 
 General のインストール先は選択できます。アプリは EXE の配置場所で起動や Shell 操作の可否を判定しません。JumpList の項目には実行中の Launcher EXE を起動先として設定します。MSI は現在のユーザーの Programs フォルダーに、General の AUMID を持つ `JumpList Launcher Avalonia.lnk` を作成します。リンクは Launcher EXE を引数なしで起動し、作業ディレクトリは EXE の親です。リンクの有無や属性はアプリの Shell 操作の許可条件に含まれません。
 
@@ -31,15 +29,19 @@ General は旧 Setup の `owner.json` と `operation.lock` による所有確認
 
 削除には同じユーザーと AUMID での発行成功履歴 `shell/last-publication.json` と明示確認が必要です。旧 Setup の owner の履歴は参照しないため、この版で発行が成功してから削除できます。
 
-Avalonia の中間・最終出力は `obj/<モード>/` と `bin/<モード>/` に分かれます。ShellChecks の既定は DevelopmentVm の Fake 回帰です。General の確認には ShellChecks のビルドにも `-p:LauncherShellMode=General` を指定します。
+Avalonia の中間・最終出力は `obj/<モード>/` と `bin/<モード>/` に分かれます。ShellChecks は General を既定かつ唯一の対応モードとします。
 
 General では Launcher 自身のデバッグシンボル生成と、NuGet 依存からの PDB ファイルのコピーを引き続き抑止します。配布 DLL の CodeView（RSDS）の PDB パスにローカルの絶対パスが含まれないことを配布物の検査で確認します。旧 `0.2.0-preview.1` 向けの `ShellInterop.Core` / `ShellInterop.JumpList` の許容例外は廃止しました（`0.2.0-preview.2` の CodeView は `/_/src/...` の決定論的パスです）。例外は他の依存 DLL にも設けません。
 
-## VM Shell ゲート（APP-10C）
+## 過去の開発記録（廃止済み専用 VM）
+
+以下の APP-10C・APP-11 と専用 VM 設定は当時の記録です。
+
+### VM Shell ゲート（APP-10C）
 
 通常起動では Shell 更新・削除・自動同期は無効。`--shell-vm` で起動し「安全条件を確認」を押すと、VM ゲート、所有者、ジャーナルを読み取りで確認する。確認では Shell を変更しない。更新と削除は別の明示操作で、各操作の直前に安全条件を再確認する。アプリ終了時に JumpList を削除しない。更新対象はナビゲーション3タスクと選択グループのアイテム。
 
-## APP-11: 明示的な自動同期
+### APP-11: 明示的な自動同期
 
 自動同期は起動時 OFF で、設定に保存しない。安全条件 PASS 後に「自動同期を開始」を押すと、現在のグループをまず更新し、Publisher の正常終了とジャーナル解消まで成功した場合のみ ON になる。GUI 選択および稼働中インスタンスへの Previous / Next IPC は同じ選択変更経路で同期する。処理中の変更は最後の選択へまとめ、操作を同時実行しない。各更新でゲートを再評価し、失敗・不明状態では BLOCKED として自動再試行しない。「停止」は実行中の処理を安全に完了させ、後続の同期を破棄する。削除確定時も先に停止し、処理完了を待ってから削除する。削除キャンセルは同期状態を変更しない。
 
@@ -83,7 +85,9 @@ JSON は操作ミスを抑えるための人の申告であり、ホストの Ge
 
 自動同期OFFでは変更を保存するだけで、ONでは保存成功後に既存の安全ゲートと同期経路を使う。Windowsは先頭・末尾や連続する区切り線の一部を表示しない場合があるが、保存内容は削除しない。今回のAvalonia側の区切り線反映は実Shell未検証で、専用VMでの確認は次工程。
 
-### General の検証用 ZIP
+## 過去の開発記録（独自 Setup 同梱の検証用 ZIP）
+
+以下は旧 Setup 同梱候補の記録です。現行 General の発行手順は APP-30-GENERAL-PACKAGE02 を参照してください。
 
 PowerShell 7（`pwsh`）と .NET 10 SDK を使用します。ShellInterop のソースは不要で、パッケージは nuget.org から復元されます。Launcher の現在のソースを、元の作業ツリーと別の領域にコピーします（.git、bin、obj、artifacts、VmGate.local.json は除外）。
 

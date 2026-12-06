@@ -1,4 +1,4 @@
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+#if LAUNCHER_GENERAL
 using System.Security.Cryptography;
 #endif
 using System.Text.Json;
@@ -265,7 +265,6 @@ internal sealed class SettingsStore(string path)
 #if LAUNCHER_GENERAL
     private string? loadedRevision;
     internal string Revision => loadedRevision ?? "";
-#if !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
     internal Settings LoadForShell()
     {
         var (settings, revision) = ReadSnapshot();
@@ -289,18 +288,6 @@ internal sealed class SettingsStore(string path)
         using var reader = new StreamReader(buffer);
         return (Parse(reader.ReadToEnd()), revision);
     }
-#else
-    internal Settings LoadForShell()
-    {
-        using var lease = new GeneralFileLease();
-        var observed = lease.Hold(path);
-        RequireRevision(observed.ContentHash!, Revision);
-        return LoadExisting();
-    }
-
-    internal void RequireRevision(string revision) =>
-        RequireRevision(GeneralShellSetup.ReadIdentity(path, directory: false).ContentHash!, revision);
-#endif
     private static void RequireRevision(string observed, string revision)
     {
         if (observed != revision)
@@ -310,11 +297,7 @@ internal sealed class SettingsStore(string path)
     internal Settings LoadExisting()
     {
 #if LAUNCHER_GENERAL
-#if !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
         return ReadSnapshot().Settings;
-#else
-        return Parse(File.ReadAllText(path));
-#endif
 #else
         if (!File.Exists(path)) throw new FileNotFoundException("保存済み設定が見つかりません。", path);
         return Load();
@@ -330,7 +313,6 @@ internal sealed class SettingsStore(string path)
     internal Settings Load()
     {
 #if LAUNCHER_GENERAL
-#if !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
         try
         {
             var (settings, revision) = ReadSnapshot();
@@ -343,22 +325,6 @@ internal sealed class SettingsStore(string path)
             loadedRevision = null;
             return Initial();
         }
-#else
-        try
-        {
-            using var lease = new GeneralFileLease();
-            var identity = lease.Hold(path);
-            var result = LoadExisting();
-            loadedRevision = identity.ContentHash;
-            return result;
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            loadedRevision = null;
-            return Initial();
-        }
-        catch (System.ComponentModel.Win32Exception ex) { throw new IOException("設定ファイルを照合できません。", ex); }
-#endif
 #else
         if (!File.Exists(path)) return Initial();
         return Parse(File.ReadAllText(path));
@@ -391,7 +357,7 @@ internal sealed class SettingsStore(string path)
             result.RemovedDestinationTrackingEnabled = true;
         return result;
     }
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+#if LAUNCHER_GENERAL
     // Keep the caller's edits in memory when the interlock or a sharing conflict prevents saving.
     internal string? SaveOrDefer(Settings settings)
     {
@@ -411,7 +377,7 @@ internal sealed class SettingsStore(string path)
 
     internal void Save(Settings settings)
     {
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+#if LAUNCHER_GENERAL
         var state = new GeneralShellState(path);
         try
         {
@@ -431,27 +397,11 @@ internal sealed class SettingsStore(string path)
     private void SaveCore(Settings settings)
     {
         string directory = Path.GetDirectoryName(path)!;
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+#if LAUNCHER_GENERAL
         Directory.CreateDirectory(directory);
         string? observed;
         try { observed = ReadSnapshot().Revision; }
         catch (FileNotFoundException) { observed = null; }
-        RequireRevision(observed ?? "", Revision);
-#elif LAUNCHER_DEPLOYMENT_TOOL
-        using var lease = new GeneralFileLease();
-        try { lease.AcquireOperation(path); GeneralFileLease.RequireNoDeployment(path); }
-        catch (ShellRefusedException ex) { throw new IOException(ex.Message, ex); }
-        string journal = Path.Combine(GeneralFileLease.StateDirectory(path), "shell-operation.json");
-        try
-        {
-            File.GetAttributes(journal);
-            throw new IOException("未完了の Shell 操作があるため、設定の保存を停止しました。");
-        }
-        catch (FileNotFoundException) { }
-        string? observed;
-        try { observed = lease.Hold(path).ContentHash; }
-        catch (FileNotFoundException) { observed = null; }
-        catch (System.ComponentModel.Win32Exception ex) { throw new IOException("設定ファイルを照合できません。", ex); }
         RequireRevision(observed ?? "", Revision);
 #else
         Directory.CreateDirectory(directory);
@@ -466,13 +416,8 @@ internal sealed class SettingsStore(string path)
                 JsonSerializer.Serialize(stream, settings, Options);
                 stream.Flush(true);
             }
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+#if LAUNCHER_GENERAL
             string revision = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(temp)));
-            if (observed is not null) File.Replace(temp, path, null); else File.Move(temp, path);
-            loadedRevision = revision;
-#elif LAUNCHER_DEPLOYMENT_TOOL
-            string revision = GeneralShellSetup.ReadIdentity(temp, directory: false).ContentHash!;
-            lease.Release(path);
             if (observed is not null) File.Replace(temp, path, null); else File.Move(temp, path);
             loadedRevision = revision;
 #elif LAUNCHER_GENERAL
@@ -505,14 +450,6 @@ internal sealed class SettingsStore(string path)
     }
 #endif
 
-#if LAUNCHER_DEPLOYMENT_TOOL
-    internal static void CreateInitial(string path)
-    {
-        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        JsonSerializer.Serialize(stream, Initial(), Options);
-        stream.Flush(true);
-    }
-#endif
     private static Settings Initial() => new() { Groups = [
         new("Group A") { Order = 0, Items = [new() { Name = "Notepad", Target = "notepad.exe" }] },
         new("Group B") { Order = 1, Items = [new() { Name = "Calculator", Target = "calc.exe" }] }

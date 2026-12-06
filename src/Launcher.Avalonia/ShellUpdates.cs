@@ -1,8 +1,6 @@
 using ShellInterop.Core.JumpLists;
 using System.Text.Json;
-#if LAUNCHER_GENERAL_SHELL_TEST
-using DeleteConfirmation = Launcher.AvaloniaApp.GeneralShellOwner;
-#elif LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL
 using DeleteConfirmation = Launcher.AvaloniaApp.GeneralDeleteConfirmation;
 #endif
 namespace Launcher.AvaloniaApp;
@@ -34,7 +32,7 @@ internal sealed class ShellUpdates
     internal bool MultipleCategoriesEmpty { get; private set; }
     internal bool IsBusy => busy;
     private bool busy;
-#if !LAUNCHER_GENERAL || LAUNCHER_GENERAL_SHELL_TEST
+#if !LAUNCHER_GENERAL
     private bool blocked;
 #endif
     internal enum GateResult { Unchecked, Pass, Blocked }
@@ -49,7 +47,7 @@ internal sealed class ShellUpdates
     private bool CheckConditions(Action<ShellSession> check)
     {
         if (busy) return false;
-#if !LAUNCHER_GENERAL || LAUNCHER_GENERAL_SHELL_TEST
+#if !LAUNCHER_GENERAL
         if (blocked) return false;
 #endif
 
@@ -68,7 +66,7 @@ internal sealed class ShellUpdates
             return false;
         }
     }
-#if LAUNCHER_GENERAL && (!LAUNCHER_GENERAL_SHELL_TEST || LAUNCHER_GENERAL_SHELL_TEST_DELETE)
+#if LAUNCHER_GENERAL
     internal DeleteConfirmation? PrepareDelete()
     {
         DeleteConfirmation? confirmation = null;
@@ -82,23 +80,15 @@ internal sealed class ShellUpdates
     // Explicit operation for an excluded item in the current group.
     internal Task<bool> RestoreItemAsync(Group group, Guid itemId)
     {
-#if LAUNCHER_GENERAL_SHELL_TEST
-        status("この試験構成では項目の再表示を実行できません。");
-        return Task.FromResult(false);
-#else
         if (settings.SelectedGroupId == group.Id) return UpdateCoreAsync(group, itemId);
         status("選択中のグループの項目だけを再表示できます。");
         return Task.FromResult(false);
-#endif
     }
 
     private async Task<bool> UpdateCoreAsync(Group? group, Guid? restoreId)
     {
         if (!CheckConditions()) return ReportRefusal("更新");
         busy = true;
-#if LAUNCHER_DEVELOPMENT_VM
-        VmGate.Armed = true;
-#endif
         try
         {
             ApplyPlan plan;
@@ -114,7 +104,6 @@ internal sealed class ShellUpdates
             }
 
             var result = await ApplyAsync(plan);
-#if !LAUNCHER_GENERAL_SHELL_TEST
             if (ShellSession.IsPending(result))
             {
                 PersistNewRemovals(result);
@@ -152,7 +141,6 @@ internal sealed class ShellUpdates
                     PersistVisibility([FindExcludedItem(group.Id, itemId)], JumpListItemVisibility.Visible);
                 }
             }
-#endif
 
             if (IsApplied(result))
             {
@@ -161,9 +149,7 @@ internal sealed class ShellUpdates
                 status($"Shell 更新: 成功（{string.Join("、", details)}）");
                 return true;
             }
-#if !LAUNCHER_GENERAL_SHELL_TEST
             if (!ShellSession.IsPending(result))
-#endif
             {
                 BlockOperations($"{result.Status} / {result.ShellState}");
             }
@@ -173,9 +159,6 @@ internal sealed class ShellUpdates
         catch (Exception ex) { BlockOperations(ex.Message); status("Shell 更新失敗: " + ex.Message); return false; }
         finally
         {
-#if LAUNCHER_DEVELOPMENT_VM
-            VmGate.Armed = false;
-#endif
             busy = false;
         }
     }
@@ -304,9 +287,6 @@ internal sealed class ShellUpdates
         if (!confirmed) return false;
         if (!CheckDeleteConditions()) return false;
         busy = true;
-#if LAUNCHER_DEVELOPMENT_VM
-        VmGate.Armed = true;
-#endif
         try
         {
             var result = await sessionFactory().DeleteAsync(confirmed
@@ -329,9 +309,6 @@ internal sealed class ShellUpdates
         catch (Exception ex) { BlockOperations(ex.Message); status("Shell 削除失敗: " + ex.Message); return false; }
         finally
         {
-#if LAUNCHER_DEVELOPMENT_VM
-            VmGate.Armed = false;
-#endif
             busy = false;
         }
     }
@@ -344,7 +321,7 @@ internal sealed class ShellUpdates
 
     private void BlockOperations(string reason)
     {
-#if !LAUNCHER_GENERAL || LAUNCHER_GENERAL_SHELL_TEST
+#if !LAUNCHER_GENERAL
         blocked = true;
 #endif
         GateState = GateResult.Blocked;

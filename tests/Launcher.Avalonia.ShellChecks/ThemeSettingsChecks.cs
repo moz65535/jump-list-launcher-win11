@@ -1,4 +1,4 @@
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
 using Launcher.AvaloniaApp;
 using System.Text.Json.Nodes;
 

@@ -17,21 +17,17 @@ public sealed partial class MainWindow : Window
     private readonly AutoShellSync sync = null!;
     private readonly Action refreshShellControls;
     private bool canSave = true, refreshing;
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
     private bool savePending;
 #endif
     private bool CanUseShellSettings => canSave
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
         && !savePending
 #endif
         ;
     private SettingsDialog? settingsDialog;
     private readonly AppIpc ipc; private bool closed, closing;
-#if LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_GENERAL_SHELL_TEST_DELETE
-    private const bool deleting = false;
-#else
     private bool deleting;
-#endif
     public MainWindow()
     {
         string? loadError = null;
@@ -80,7 +76,7 @@ public sealed partial class MainWindow : Window
             () => shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied);
         ConnectItemDrop();
         openSettings.Click += async (_, _) => await ShowSettings();
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
         retrySave.Click += (_, _) => Save();
 #endif
 
@@ -93,12 +89,9 @@ public sealed partial class MainWindow : Window
             RefreshEditorButtons();
             restoreItem.IsEnabled = enabled && CanUseShellSettings && SingleSelectedItem is { Kind: "Task" } item &&
                 item.JumpListVisibility != JumpListItemVisibility.Visible;
-#if LAUNCHER_GENERAL_SHELL_TEST
-            restoreItem.IsEnabled = false;
-#endif
             if (refreshItems) RefreshItems(items.Selection.SelectedItems.OfType<Item>().ToArray());
             updateShell.IsEnabled = enabled && CanUseShellSettings;
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
             retrySave.IsVisible = savePending;
             retrySave.IsEnabled = canSave && idle && !closing;
 #endif
@@ -106,14 +99,12 @@ public sealed partial class MainWindow : Window
             {
                 bool canDeleteShell = false;
                 bool canStartSync = false;
-#if LAUNCHER_GENERAL && (!LAUNCHER_GENERAL_SHELL_TEST || LAUNCHER_GENERAL_SHELL_TEST_DELETE)
+#if LAUNCHER_GENERAL
                 canDeleteShell = enabled && sync.State == AutoShellSync.SyncState.Off;
-#elif !LAUNCHER_GENERAL_SHELL_TEST
+#else
                 canDeleteShell = enabled;
 #endif
-#if !LAUNCHER_GENERAL_SHELL_TEST
                 canStartSync = updateShell.IsEnabled && sync.State is AutoShellSync.SyncState.Off or AutoShellSync.SyncState.Blocked;
-#endif
                 var group = groups.SelectedItem as Group;
                 string? category = settings.DisplayMode == LauncherDisplayMode.CustomCategory
                     ? group is null ? "カテゴリ名: —" : $"カテゴリ名（{group.Name}）: {group.CategoryDisplayName}"
@@ -157,12 +148,8 @@ public sealed partial class MainWindow : Window
             {
                 if (groups.SelectedItem is Group group) SetCategoryName(group, group.Name);
             };
-#if !LAUNCHER_GENERAL_SHELL_TEST || LAUNCHER_GENERAL_SHELL_TEST_DELETE
             dialog.DeleteShellRequested += () => DeleteShell(dialog);
-#endif
-#if !LAUNCHER_GENERAL_SHELL_TEST
             dialog.StartSyncRequested += () => sync.Start(updateShell.IsEnabled, groups.SelectedItem as Group);
-#endif
             dialog.SavePaletteRequested += SavePalette;
             dialog.SetPalette(settings.EffectiveEmojiPalette);
             dialog.StopSyncRequested += sync.Stop;
@@ -184,7 +171,6 @@ public sealed partial class MainWindow : Window
         }
 
         updateShell.Click += async (_, _) => await sync.ManualUpdateAsync(groups.SelectedItem as Group);
-#if !LAUNCHER_GENERAL_SHELL_TEST || LAUNCHER_GENERAL_SHELL_TEST_DELETE
         async Task DeleteShell(Window owner)
         {
             if (shell.IsBusy || sync.Busy || deleting || closing) return;
@@ -193,11 +179,7 @@ public sealed partial class MainWindow : Window
             var confirmation = shell.PrepareDelete();
             RefreshShellButtons();
             if (confirmation is null) return;
-#if LAUNCHER_GENERAL_SHELL_TEST
-            string target = confirmation.Setup.AppId + "\n" + confirmation.Setup.Executable.Path;
-#else
             string target = ShellProfile.AppId + "\n" + confirmation.Executable;
-#endif
 #else
             bool eligible = shell.CheckDeleteConditions();
             RefreshShellButtons();
@@ -225,10 +207,9 @@ public sealed partial class MainWindow : Window
                 RefreshShellButtons();
             }
         }
-#endif
         groups.SelectionChanged += (_, _) => { if (!refreshing) SelectionChanged(); };
         RefreshGroups(settings.Groups.FirstOrDefault(g => g.Id == settings.SelectedGroupId) ?? settings.Groups.OrderBy(g => g.Order).FirstOrDefault());
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
         // Save the initial selection before a Shell update can read the settings snapshot.
         SelectionChanged(persist: canSave && store.Revision.Length == 0);
 #else
@@ -247,7 +228,7 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             if (closing || deleting || (shell.IsBusy && !sync.Busy)) return;
             closing = true;
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
             if (savePending && !await EditDialog.Confirm(this, "保存されていない変更があります。破棄して閉じますか？"))
             {
                 closing = false;

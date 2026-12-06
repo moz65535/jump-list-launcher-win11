@@ -1,5 +1,5 @@
 
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
 using Launcher.AvaloniaApp;
 
 internal static class JumpListSlotChecks

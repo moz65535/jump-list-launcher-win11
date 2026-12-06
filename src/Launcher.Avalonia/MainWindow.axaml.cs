@@ -18,12 +18,12 @@ public sealed partial class MainWindow
         DragDrop.AddDragLeaveHandler(itemDropArea, (_, _) =>
         {
             itemDropHighlight.IsVisible = false;
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
             ClearItemReorderCue();
 #endif
         });
         DragDrop.AddDropHandler(itemDropArea, OnItemDrop);
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
         ConnectItemReorder();
 #endif
     }
@@ -33,7 +33,7 @@ public sealed partial class MainWindow
 
     private void OnItemDragOver(object? sender, DragEventArgs e)
     {
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
         if (TryHandleItemReorder(e, drop: false)) return;
 #endif
         bool accepted = CanAcceptDrop(e);
@@ -44,7 +44,7 @@ public sealed partial class MainWindow
 
     private void OnItemDrop(object? sender, DragEventArgs e)
     {
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
         if (TryHandleItemReorder(e, drop: true)) return;
 #endif
         itemDropHighlight.IsVisible = false;
@@ -124,7 +124,7 @@ public sealed partial class MainWindow
 
     private void SaveSettings(bool allowDeferral)
     {
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST
+#if LAUNCHER_GENERAL
         // Editing callers keep their accepted changes in memory on deferral.
         if (!allowDeferral) store.Save(settings);
         var deferredReason = allowDeferral ? store.SaveOrDefer(settings) : null;
@@ -171,9 +171,6 @@ public sealed partial class MainWindow
     private static string BuildModeStatus()
     {
         string mode = "ビルドモード: " + ShellProfile.ModeName;
-#if LAUNCHER_DEVELOPMENT_VM
-        if (Program.ShellMode) mode += "（VM Shell 検証起動）";
-#endif
         return mode;
     }
 

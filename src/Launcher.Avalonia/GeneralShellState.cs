@@ -1,4 +1,4 @@
-#if LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST && !LAUNCHER_DEPLOYMENT_TOOL
+#if LAUNCHER_GENERAL
 using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Serialization;

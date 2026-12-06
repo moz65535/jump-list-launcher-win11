@@ -4,40 +4,12 @@
     <BaseOutputPath>bin/$(LauncherShellMode)/</BaseOutputPath>
     <BaseIntermediateOutputPath>obj/$(LauncherShellMode)/</BaseIntermediateOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
-    <!-- RETIRED_PENDING_REMOVAL: DEC-002. See docs/DESIGN-DECISIONS.md. Do not extend or reactivate this component. -->
-    <DefineConstants Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">$(DefineConstants);LAUNCHER_DEVELOPMENT_VM</DefineConstants>
     <DefineConstants Condition="'$(LauncherShellMode)' == 'General'">$(DefineConstants);LAUNCHER_GENERAL</DefineConstants>
-    <!-- RETIRED_PENDING_REMOVAL: DEC-003. See docs/DESIGN-DECISIONS.md. Do not extend or reactivate this component. -->
-    <DefineConstants Condition="'$(LauncherShellMode)' == 'GeneralShellTest'">$(DefineConstants);LAUNCHER_GENERAL;LAUNCHER_GENERAL_SHELL_TEST</DefineConstants>
     <DefineConstants Condition="'$(LauncherShellMode)' == 'UiReview'">$(DefineConstants);LAUNCHER_SHELL_DISABLED;LAUNCHER_UI_REVIEW</DefineConstants>
     <DefineConstants Condition="'$(LauncherShellMode)' == 'Disabled'">$(DefineConstants);LAUNCHER_SHELL_DISABLED</DefineConstants>
-    <DefineConstants Condition="'$(LauncherShellMode)' == 'GeneralShellTest' and '$(GeneralShellTestAllowDelete)' == 'true'">$(DefineConstants);LAUNCHER_GENERAL_SHELL_TEST_DELETE</DefineConstants>
-    <BaseOutputPath Condition="'$(LauncherShellMode)' == 'GeneralShellTest' and '$(GeneralShellTestAllowDelete)' == 'true'">bin/$(LauncherShellMode)/DeleteTest/</BaseOutputPath>
-    <BaseIntermediateOutputPath Condition="'$(LauncherShellMode)' == 'GeneralShellTest' and '$(GeneralShellTestAllowDelete)' == 'true'">obj/$(LauncherShellMode)/DeleteTest/</BaseIntermediateOutputPath>
   </PropertyGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' == 'GeneralShellTest'">
-    <AssemblyMetadata Include="GeneralShellTestGuestSid" Value="$(GeneralShellTestGuestSid)" />
-    <AssemblyMetadata Include="GeneralShellTestGuestSessionId" Value="$(GeneralShellTestGuestSessionId)" />
-  </ItemGroup>
-  <Target Name="RequireBoundGeneralShellTestPublish" BeforeTargets="PrepareForPublish"
-          Condition="'$(LauncherShellMode)' == 'GeneralShellTest'">
-    <Error Condition="'$(GeneralShellTestGuestSid)' == '' or '$(GeneralShellTestGuestSessionId)' == ''"
-           Text="Publishing GeneralShellTest requires the approved guest SID and interactive SessionId." />
-  </Target>
   <Target Name="ValidateLauncherShellMode">
-    <Error Condition="'$(GeneralShellTestAllowDelete)' != '' and ('$(LauncherShellMode)' != 'GeneralShellTest' or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(GeneralShellTestAllowDelete)', '\A(true|false)\z')))"
-           Text="GeneralShellTestAllowDelete must be true or false and is only valid in GeneralShellTest." />
-    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(LauncherShellMode)', '\A(Disabled|DevelopmentVm|General|GeneralShellTest|UiReview)\z'))"
-           Text="LauncherShellMode must be Disabled, DevelopmentVm, General, GeneralShellTest, or UiReview (case-sensitive)." />
-    <Error Condition="'$(LauncherShellMode)' != 'GeneralShellTest' and '$(GeneralShellTestGuestSid)' != ''"
-           Text="GeneralShellTestGuestSid is only valid in GeneralShellTest." />
-    <Error Condition="'$(LauncherShellMode)' != 'GeneralShellTest' and '$(GeneralShellTestGuestSessionId)' != ''"
-           Text="GeneralShellTestGuestSessionId is only valid in GeneralShellTest." />
-    <Error Condition="'$(LauncherShellMode)' == 'GeneralShellTest' and ('$(GeneralShellTestGuestSid)' != '' or '$(GeneralShellTestGuestSessionId)' != '') and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(GeneralShellTestGuestSessionId)', '\A[1-9][0-9]{0,9}\z'))"
-           Text="GeneralShellTestGuestSessionId is required and must be a positive decimal Int32 without leading zeros." />
-    <Error Condition="'$(LauncherShellMode)' == 'GeneralShellTest' and '$(GeneralShellTestGuestSessionId)' != '' and '$(GeneralShellTestGuestSessionId)' &gt; '2147483647'"
-           Text="GeneralShellTestGuestSessionId must not exceed 2147483647." />
-    <Error Condition="'$(GeneralShellTestGuestSid)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(GeneralShellTestGuestSid)', '\AS-1-5-21(-[0-9]{1,10}){4}\z'))"
-           Text="GeneralShellTestGuestSid must be a local guest account SID." />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(LauncherShellMode)', '\A(Disabled|General|UiReview)\z'))"
+           Text="LauncherShellMode must be Disabled, General, or UiReview (case-sensitive)." />
   </Target>
 </Project>

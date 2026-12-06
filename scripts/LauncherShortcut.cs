@@ -111,7 +111,7 @@ public static class LauncherShortcut
         finally { Marshal.FinalReleaseComObject(link); }
     }
 #endif
-#if !LAUNCHER_GENERAL || LAUNCHER_DEPLOYMENT_TOOL
+#if !LAUNCHER_GENERAL
     public static void Create(string executable, string shortcut, string appId)
     {
         if (!File.Exists(executable)) throw new FileNotFoundException("Build Launcher first.", executable);

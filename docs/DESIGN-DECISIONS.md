@@ -1,11 +1,11 @@
 # JumpList Launcher Avalonia の設計判断
 
 2026-12-02、APP-30-DESIGN-DECISIONS01 でユーザーが確定した方針を記録する。
-`ACTIVE` は適用中の設計判断。`RETIRED_PENDING_REMOVAL` は廃止決定済みでコード撤去待ちを示す。撤去と構成変更は別工程で実施する。
+`ACTIVE` は適用中の設計判断。`RETIRED_PENDING_REMOVAL` は廃止決定済みでコード撤去待ちを示す。 `RETIRED` はコード撤去済みを示す。
 
 ## DEC-001 独自 Setup の廃止
 
-状態 **RETIRED_PENDING_REMOVAL**
+状態 **RETIRED**（APP-30-BUILD-MODE-CLEANUP01）
 
 - 独自 Setup は正式な配布方式として使用しない。Setup と専用 SetupChecks は撤去対象とする。
 - 独自の install／update／restore の追加開発は禁止する。残存コードは現行仕様として扱わない。
@@ -14,14 +14,14 @@
 
 ## DEC-002 DevelopmentVm の廃止
 
-状態 **RETIRED_PENDING_REMOVAL**
+状態 **RETIRED**（APP-30-BUILD-MODE-CLEANUP01）
 
 - VM 専用ビルドを製品検証の前提としない。`VmGate.local.json` や専用発行資格のための追加開発を行わない。
 - APP-30-COLD-NAV01 で判明した VM 固有問題は専用構成の廃止によって解消する。製品 General の未起動時（cold）の「前／次」の実環境検証は維持する。
 
 ## DEC-003 GeneralShellTest の廃止
 
-状態 **RETIRED_PENDING_REMOVAL**
+状態 **RETIRED**（APP-30-BUILD-MODE-CLEANUP01）
 
 - 製品 General による代替実環境検証後に撤去する。
 - 専用 SID・SessionId バインドによる publish は不要とする。専用ゲートと UI 制限の追加開発は禁止する。

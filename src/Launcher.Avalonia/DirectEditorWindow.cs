@@ -145,10 +145,6 @@ internal sealed partial class DirectEditorWindow : Window
             "旧リンクが残っている場合は、使用するJumpListを選んで明示反映してください。");
     }
 
-#if LAUNCHER_GENERAL_SHELL_TEST
-    internal Action RequireTestEligibility { private get; set; } =
-        () => throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
-#endif
 
     private bool Dirty => draft != saved.Settings;
     private OwnedJumpList Current => draft.JumpLists.First(list => list.Id == selection.ListId);
@@ -561,9 +557,6 @@ internal sealed partial class DirectEditorWindow : Window
         {
             DirectLaunchFeedback.TryStart(DirectLaunch.From(link).ToItem(link.Id), item =>
             {
-#if LAUNCHER_GENERAL_SHELL_TEST
-                RequireTestEligibility();
-#endif
                 ItemLauncher.Start(item);
             }, ShowLaunchError);
         }
@@ -586,11 +579,6 @@ internal sealed partial class DirectEditorWindow : Window
     private async Task<bool> Save(bool synchronize = true)
     {
         if (!Dirty && saved.Revision is not null) return true;
-#if LAUNCHER_GENERAL_SHELL_TEST
-        try { RequireTestEligibility(); }
-        catch (Exception ex) { Message(ex.Message); return false; }
-        synchronize = false;
-#endif
         var previous = saved;
         var settings = draft;
         var result = await Run(() =>
@@ -684,10 +672,6 @@ internal sealed partial class DirectEditorWindow : Window
 
     private async Task DeleteList()
     {
-#if LAUNCHER_GENERAL_SHELL_TEST
-        await Task.CompletedTask;
-        Message("隔離試験ではJumpListの削除を無効にしています。");
-#else
         if (publication.LastSuccess?.ListId == selection.ListId && MeasurementBlocksOperation()) return;
         if (publication.RecoveryRequired)
         {
@@ -723,7 +707,6 @@ internal sealed partial class DirectEditorWindow : Window
             }
         }
         Message(OutcomeText(result));
-#endif
     }
 
     private static string OutcomeText(DirectShellOutcome result) => result switch
@@ -763,9 +746,6 @@ internal sealed partial class DirectEditorWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var theme = new ComboBox { ItemsSource = Enum.GetValues<LauncherTheme>(), SelectedItem = draft.Theme };
         var sync = new CheckBox { Content = "使用中のJumpListを自動同期", IsChecked = draft.AutoShellSync };
-#if LAUNCHER_GENERAL_SHELL_TEST
-        sync.IsEnabled = false;
-#endif
         var custom = new CheckBox { Content = "カスタム絵文字パレット", IsChecked = draft.EmojiPalette.HasValue };
         var palette = new TextBox { Text = EmojiPalette.Format(Palette), AcceptsReturn = true, MinHeight = 80,
             IsEnabled = custom.IsChecked == true };
@@ -805,7 +785,7 @@ internal sealed partial class DirectEditorWindow : Window
     {
         if (slotSettings is not { } slots) return;
         var counts = new JumpListSlotDialog(slots, review, selectSlotScenario,
-#if LAUNCHER_UI_REVIEW || (LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST)
+#if LAUNCHER_UI_REVIEW || LAUNCHER_GENERAL
             shell, review ? simulateMeasurement : null,
             review ? PrepareReviewPublication : null);
 #else

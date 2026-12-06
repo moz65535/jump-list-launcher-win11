@@ -13,22 +13,14 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
     <PackageReference Include="ShellInterop.Core" Version="0.2.0-preview.2" />
     <PackageReference Include="ShellInterop.JumpList" Version="0.2.0-preview.5" />
-    <None Remove="VmGate.local.json" />
     <Compile Include="..\Launcher\ShellLinkReader.cs" Link="ShellLinkReader.cs" />
     <Using Include="System.Diagnostics.ProcessWindowStyle" Alias="LaunchWindowState" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">
-    <EmbeddedResource Include="VmGate.local.json" LogicalName="Launcher.Avalonia.VmGate.local.json"
-                      WithCulture="false" Condition="Exists('VmGate.local.json')" />
   </ItemGroup>
   <ItemGroup Condition="'$(LauncherShellMode)' != 'Disabled'">
     <Compile Include="..\..\scripts\LauncherShortcut.cs" Link="Deployment\LauncherShortcut.cs" />
   </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' != 'DevelopmentVm'">
-    <Compile Remove="VmGate.cs;ShortcutCheck.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' != 'General' and '$(LauncherShellMode)' != 'GeneralShellTest'">
-    <Compile Remove="GeneralShellSetup.cs;GeneralShellHistory.cs" />
+  <ItemGroup Condition="'$(LauncherShellMode)' != 'General'">
+    <Compile Remove="GeneralShellSetup.cs" />
   </ItemGroup>
   <Target Name="ExcludeGeneralDebugSymbols" AfterTargets="ResolvePackageAssets"
           Condition="'$(LauncherShellMode)' == 'General'">
@@ -36,9 +28,5 @@
       <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(Extension)' == '.pdb'" />
       <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Extension)' == '.pdb'" />
     </ItemGroup>
-  </Target>
-  <Target Name="RequireVmGateConfiguration" BeforeTargets="PrepareForBuild"
-          Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">
-    <Error Condition="!Exists('VmGate.local.json')" Text="DevelopmentVm requires VmGate.local.json." />
   </Target>
 </Project>

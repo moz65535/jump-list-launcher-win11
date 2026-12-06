@@ -32,30 +32,15 @@
     <Compile Include="..\..\src\Launcher.Avalonia\ShellProfile.cs" Link="ShellProfile.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ShellSafety.cs" Link="ShellSafety.cs" />
   </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' == 'DevelopmentVm'">
-    <Compile Include="..\..\src\Launcher.Avalonia\VmGate.cs" Link="VmGate.cs" />
-    <Compile Include="..\..\src\Launcher.Avalonia\ShortcutCheck.cs" Link="ShortcutCheck.cs" />
-    <Compile Include="..\..\scripts\LauncherShortcut.cs" Link="LauncherShortcut.cs" />
-    <Compile Remove="GeneralChecks.cs;GeneralShellTestChecks.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' == 'General' or '$(LauncherShellMode)' == 'GeneralShellTest'">
-    <Compile Remove="Program.cs;CategoryChecks.cs;SeparatorChecks.cs;AutoSyncChecks.cs" />
-    <Compile Include="..\..\src\Launcher.Avalonia\GeneralFileLease.cs" Link="GeneralFileLease.cs" />
+  <ItemGroup>
     <Compile Include="..\..\src\Launcher.Avalonia\GeneralShellSetup.cs" Link="GeneralShellSetup.cs" />
-    <Compile Include="..\..\src\Launcher.Avalonia\GeneralShellHistory.cs" Link="GeneralShellHistory.cs" />
     <Compile Include="..\..\scripts\LauncherShortcut.cs" Link="LauncherShortcut.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' == 'General'">
-    <Compile Remove="GeneralShellTestChecks.cs" />
     <None Include="..\..\assets\branding\final\icon-dev.ico" Link="icon-dev.ico" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\src\Launcher.Avalonia\GeneralShellState.cs" Link="GeneralShellState.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\AppIpc.cs" Link="AppIpc.cs" />
     <Compile Include="..\..\src\Launcher.Avalonia\ColdCommand.cs" Link="ColdCommand.cs" />
   </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' != 'General'">
-    <Compile Remove="DirectShellChecks.cs;DirectShellChecks.Editing.cs;DirectShellChecks.Measurement.cs" />
-  </ItemGroup>
   <Target Name="RequireShellChecksMode" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(LauncherShellMode)' == 'Disabled'" Text="ShellChecks requires DevelopmentVm or General." />
+    <Error Condition="'$(LauncherShellMode)' != 'General'" Text="ShellChecks requires General." />
   </Target>
 </Project>

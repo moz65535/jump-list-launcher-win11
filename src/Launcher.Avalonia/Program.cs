@@ -16,24 +16,17 @@ internal static class Program
     internal const string IpcName = ShellProfile.IpcPrefix + ".IPC";
     internal static string Pipe => PipeName(WindowsIdentity.GetCurrent().User!.Value, Process.GetCurrentProcess().SessionId);
     private static string PipeName(string sid, int session) => IpcName + "." + sid + "." + session;
-#if LAUNCHER_DEVELOPMENT_VM || LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL
     internal static bool IdentityOk { get; private set; }
 #endif
-#if LAUNCHER_GENERAL_SHELL_TEST
-    internal static GeneralFileIdentity? LaunchImage { get; private set; }
-#endif
-#if LAUNCHER_DEVELOPMENT_VM
-    internal static bool ShellMode { get; private set; }
-#elif LAUNCHER_GENERAL_SHELL_TEST
-    internal static bool ShellMode => GeneralShellSetup.IsTestGuest();
-#elif LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL
     internal static bool ShellMode => GeneralShellSetup.IsGeneralUser();
 #else
     internal static bool ShellMode => false;
 #endif
     private static void InitializeShellIdentity()
     {
-#if LAUNCHER_DEVELOPMENT_VM || LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL
         try
         {
             int hr = ProcessAppIdentity.Set(ShellProfile.AppId, id => id == ShellProfile.AppId);
@@ -41,19 +34,11 @@ internal static class Program
         }
         catch (Exception) { IdentityOk = false; }
 #endif
-#if LAUNCHER_GENERAL_SHELL_TEST
-        try { LaunchImage = GeneralShellSetup.ReadIdentity(Environment.ProcessPath ?? "", directory: false); }
-        catch (Exception ex) when (GeneralShellSetup.IsReadFailure(ex)) { LaunchImage = null; }
-#endif
     }
 
     [STAThread] public static void Main(string[] args)
     {
         if (args is ["--no-op"]) return;
-#if LAUNCHER_DEVELOPMENT_VM
-        ShellMode = ShellProfile.RequestsVmShell(args);
-        if (ShellMode) args = [];
-#endif
         using var identity = WindowsIdentity.GetCurrent();
         string sid = identity.User!.Value;
         using var process = Process.GetCurrentProcess();
@@ -80,32 +65,6 @@ internal static class Program
             return;
         }
 
-#if LAUNCHER_GENERAL_SHELL_TEST
-        var shellSession = new ShellSession();
-        bool TestStartAllowed()
-        {
-            try { shellSession.CheckTestStartup(); return true; }
-            catch (Exception ex)
-            {
-                Trace.WriteLine($"GeneralShellTest startup refused: {ex.GetType().Name}");
-                return false;
-            }
-        }
-
-        try
-        {
-            if (!GeneralShellSetup.IsTestGuest()) { Environment.ExitCode = 1; return; }
-        }
-        catch (Exception ex)
-        {
-            Trace.WriteLine($"GeneralShellTest environment refused: {ex.GetType().Name}");
-            Environment.ExitCode = 1;
-            return;
-        }
-        InitializeShellIdentity();
-        if (!TestStartAllowed()) { Environment.ExitCode = 1; return; }
-#endif
-
         string instance = ShellProfile.IpcPrefix + ".Instance." + sid + "." + session;
 #if LAUNCHER_UI_REVIEW
         instance += "." + SlotReviewId;
@@ -116,9 +75,6 @@ internal static class Program
         var request = Guid.NewGuid();
         if (!owner)
         {
-#if LAUNCHER_GENERAL_SHELL_TEST
-            if (!TestStartAllowed()) { Environment.ExitCode = 1; return; }
-#endif
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
             var receipt = AppIpc.SendDirectAsync(pipe, request, command, timeout.Token).GetAwaiter().GetResult();
             Trace.WriteLine($"Direct command IPC receipt: {receipt}");
@@ -133,19 +89,11 @@ internal static class Program
         }
         try
         {
-#if LAUNCHER_GENERAL_SHELL_TEST
-            if (!TestStartAllowed()) { Environment.ExitCode = 1; return; }
-#else
             InitializeShellIdentity();
-#endif
             var store = new DirectJumpListStore(Path.Combine(directory, DirectJumpListStore.FileName));
             string appId = ShellProfile.AppId ?? ShellProfile.IpcPrefix;
-#if LAUNCHER_GENERAL_SHELL_TEST
-            var service = shellSession.CreateDirectService(scope, message => Trace.WriteLine(message));
-#elif LAUNCHER_GENERAL
+#if LAUNCHER_GENERAL
             var service = new ShellSession().CreateDirectService(scope, message => Trace.WriteLine(message));
-#elif LAUNCHER_DEVELOPMENT_VM
-            var service = new ShellSession().CreateDirectService(store, scope, message => Trace.WriteLine(message));
 #elif LAUNCHER_UI_REVIEW
             var reviewGate = new object();
             var service = new DirectShellService(store, Path.Combine(directory, "shell", "direct-publication.json"),
@@ -198,15 +146,7 @@ internal static class Program
                 }
             }
 
-#if LAUNCHER_GENERAL_SHELL_TEST
-            var dispatcher = new DirectCommandDispatcher(service, item =>
-            {
-                shellSession.CheckTestStartup();
-                ItemLauncher.Start(item);
-            }, Activate, ReportLaunchError);
-#else
             var dispatcher = new DirectCommandDispatcher(service, review ? _ => throw new InvalidOperationException() : ItemLauncher.Start, Activate, ReportLaunchError);
-#endif
             if (service.IsCurrentMeasurementCommand(command)) Activate();
             var initial = command == "--activate" ? dispatcher.Accept(request, command) :
                 ColdCommand.RunDirectAsync(command, request, dispatcher);
@@ -219,14 +159,8 @@ internal static class Program
 
             AppIpc OpenIpc() => new(pipe, action => action(), _ =>
             {
-#if LAUNCHER_GENERAL_SHELL_TEST
-                if (!TestStartAllowed()) return;
-#endif
                 Activate();
             }, envelope =>
-#if LAUNCHER_GENERAL_SHELL_TEST
-                TestStartAllowed() &&
-#endif
                 (!review || (DirectCommandDispatcher.TryReadEnvelope(envelope, out _, out var verb) && verb == "--activate")) &&
                 dispatcher.AcceptEnvelope(envelope));
             var ipc = OpenIpc();
@@ -262,7 +196,7 @@ internal static class Program
                         var fakeRegistry = new ReviewJumpListSlotRegistry(Path.Combine(directory, "fake-slot-user.dword"));
                         slots = new(fakeRegistry, new(Path.Combine(directory, "slot-registry.json"), sid));
                         selectSlotScenario = scenario => fakeRegistry.Scenario = scenario;
-#elif (LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST) || LAUNCHER_DEVELOPMENT_VM
+#elif LAUNCHER_GENERAL
                         // General and Dev can change the same HKCU value, even across sessions.
                         string slotDirectory = Path.Combine(
                             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -270,19 +204,11 @@ internal static class Program
                         slots = new(new WindowsJumpListSlotRegistry(),
                             new(Path.Combine(slotDirectory, "slot-registry.json"), sid));
 #endif
-#if LAUNCHER_UI_REVIEW || (LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST)
+#if LAUNCHER_UI_REVIEW || LAUNCHER_GENERAL
                         slots!.MeasurementActive = () => service.ReadMeasurement().Session is not null;
-#elif LAUNCHER_DEVELOPMENT_VM
-                        string generalProfile = "JumpListLauncher.Avalonia.General";
-                        string generalState = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                            generalProfile, "shell", "direct-publication.json");
-                        slots!.MeasurementActive = () => DirectShellService.HasPersistedMeasurement(generalState);
 #endif
                         var editor = new DirectEditorWindow(store, service, appId, scope, review, slots, selectSlotScenario,
                             arguments => dispatcher.Accept(Guid.NewGuid(), arguments));
-#if LAUNCHER_GENERAL_SHELL_TEST
-                        editor.RequireTestEligibility = shellSession.CheckTestStartup;
-#endif
                         editor.Closed += (_, _) => BeginShutdown();
                         lock (activation)
                         {

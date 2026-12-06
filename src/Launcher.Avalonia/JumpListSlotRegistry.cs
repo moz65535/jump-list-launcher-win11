@@ -1,5 +1,5 @@
 
-#if (LAUNCHER_GENERAL && !LAUNCHER_GENERAL_SHELL_TEST) || LAUNCHER_DEVELOPMENT_VM
+#if LAUNCHER_GENERAL
 using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
