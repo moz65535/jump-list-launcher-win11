@@ -1,5 +1,7 @@
 # M3-A-R1 手動スモーク（2026-10-13 ユーザー確認全件PASS）
 
+旧 WPF PoC の開発履歴です。現行の Avalonia General は [ルート README](../README.md) を参照してください。
+
 ## ユーザーによる実機確認結果
 
 2026-10-13、ユーザーより確認項目1～10すべてPASSとの報告を受領しました。
@@ -28,10 +30,9 @@ Shellの登録は隔離できません。この手順ではピン留め/解除�
 他のLauncherが動作中なら先に正常終了し、Debug/Releaseを同時起動しないでください。
 
 実ユーザーのsettings.json/state.jsonは触らず、専用ディレクトリに旧M2状態を
-用意して移行を確認します。次をPowerShellで実行し、このウィンドウを残します。
+用意して移行を確認します。クローンしたリポジトリのルートで次を PowerShell 7 で実行し、このウィンドウを残します。
 
 ```powershell
-Set-Location 'C:\Users\PC_User\Documents\Codex\Projects\jump-list-launcher-win11'
 $m3R1SmokeData = Join-Path (Get-Location).Path ('artifacts\manual-m3-a-r1-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $m3R1SmokeData | Out-Null
 $m3R1SmokeLegacy = Join-Path $m3R1SmokeData 'state.json'

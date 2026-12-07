@@ -18,3 +18,16 @@ review.diff
 *.lib
 *.exp
 *.lnk
+
+# Keep development secrets and signing keys outside the checkout.
+.env
+.env.local
+.env.*.local
+*.pfx
+*.p12
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+private.key
+/.secrets/

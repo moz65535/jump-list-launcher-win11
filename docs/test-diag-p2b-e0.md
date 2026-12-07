@@ -29,7 +29,7 @@ SHA256と開始git状態は、リポジトリ外の今回work/p2b-e0/baseline.js
 `docs/test-diag-p2a.md` はBLOCKEDからR4 PASS candidateまでの経過を含み、冒頭だけを最終判定に使えない。
 最終確定の根拠は以下の外部保存証拠とHEAD、現在の実コードの照合である。
 
-証拠基点：`C:/Users/PC_User/Documents/Codex/2026-10-15/files-pasted-by-the-user-test-2/outputs/test-diag-p2a-final/`。
+証跡 ID は TEST-DIAG-P2a の `test-diag-p2a-final`（2026-10-15）。表中の原本は開発時の内部保管資料。
 
 | 保存証拠 | 確認した事実（E0での再実行結果ではない） |
 |---|---|

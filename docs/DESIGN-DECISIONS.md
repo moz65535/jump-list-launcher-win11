@@ -1,6 +1,6 @@
 # JumpList Launcher Avalonia の設計判断
 
-2026-12-02、APP-30-DESIGN-DECISIONS01 でユーザーが確定した方針を記録する。
+2026-12-02 の APP-30-DESIGN-DECISIONS01 以降、ユーザーが確定した方針を記録する。
 `ACTIVE` は適用中の設計判断。`RETIRED_PENDING_REMOVAL` は廃止決定済みでコード撤去待ちを示す。 `RETIRED` はコード撤去済み、`SUPERSEDED` は後継判断に置き換え済みを示す。
 
 ## DEC-001 独自 Setup の廃止
@@ -95,8 +95,16 @@
 - 判明した追加義務は正式公開前に対応する。ANGLE の D3D11/HLSL・共通層・公開ヘッダー等の帰属と通知範囲には未確定事項が残る。不足が判明した場合は通知と必要な対応を更新する。
 - 本工程は配布文書と同梱の整備を対象とする。正式公開の判断は、配布物と適用条件の最終確認後に行う。
 
+## DEC-011 公開リポジトリの履歴と公開前整理
+
+状態 **ACTIVE**（2026-12-07、APP-30-PREPUBLIC-CLEANUP01）
+
+- 既存 GitHub リポジトリを公開先とし、承認時点の 71 コミットを履歴の書き換えなしで維持する。
+- 開発環境固有のアカウント名・パスと内部 Notion の URL・ページ識別子・参照文脈は、履歴への残存を許容する。最新の文書と補助スクリプトを公開向けに整理する。
+- 公開前整理の範囲はソースと文書の整備。公開操作と正式配布の判断は別工程とし、正式バイナリの適用条件・署名方針・最終配布物を確認する。
+
 ## 根拠資料
 
 - APP-30-BUILD-MODE-AUDIT01 は各構成と製品 General への集約案を整理した初回監査。独自 Setup／SetupChecks の維持案は APP-30-BUILD-MODE-AUDIT02 の依存関係再監査・改訂案と今回の決定により更新された。
-- APP-15 のインストーラー経緯は、[2026-11-19 開発日報](https://app.notion.com/p/41dab84f812d813e8914c02dd1e3d309) の隔離 PoC 記録と、[2026-11-20 開発日報](https://app.notion.com/p/41eab84f812d818b9cbbf0f94175cbd3) の旧 General での運用採用記録、AUDIT02 が照合した生成物・VM 記録・README コミットに基づく。
+- APP-15 では 2026-11-19 に Advanced Installer Freeware Simple MSI を隔離 PoC で検証し、2026-11-20 に旧 General の運用へ採用した。旧方式の経緯は APP-30-BUILD-MODE-AUDIT02 が照合した生成物・VM 記録・README コミットも根拠とする。現行 General の方式は DEC-009 を参照。
 - APP-15 の CLOSE01 単体完了報告原本は AUDIT02 で未取得。APP-30-COLD-NAV01 の個別記録も AUDIT01 で未確認。いずれも原本確認済みとして扱わない。

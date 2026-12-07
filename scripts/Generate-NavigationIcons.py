@@ -3,19 +3,33 @@ Existing generated assets are never overwritten. Use --output with a NEW folder.
 """
 from pathlib import Path
 import argparse,hashlib,json,shutil,struct,subprocess,xml.etree.ElementTree as ET
-from PIL import Image,__version__ as pillow_version
+try:
+    from PIL import Image, __version__ as pillow_version
+except ImportError as error:
+    raise SystemExit(f'Pillow is required. Run with a Python environment that provides Pillow: {error}')
 
 ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/'assets/branding/navigation'
 SIZES=(16,20,24,32,40,48,64,128,256)
-RUNTIME=Path(r'C:\Users\PC_User\.cache\codex-runtimes\codex-primary-runtime\dependencies')
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def main():
  parser=argparse.ArgumentParser(description=__doc__)
  parser.add_argument('--output',type=Path,default=ASSETS)
- parser.add_argument('--node',type=Path,default=RUNTIME/'node/bin/node.exe')
- parser.add_argument('--node-modules',type=Path,default=RUNTIME/'node/node_modules')
- args=parser.parse_args();dest=args.output.resolve()
+ parser.add_argument('--node', default='node', help='Node.js executable (default: node on PATH)')
+ parser.add_argument('--node-modules', type=Path, required=True,
+                     help='Directory containing the installed sharp package')
+ args = parser.parse_args()
+ node = shutil.which(args.node)
+ if node is None:
+  parser.error('Node.js was not found. Put node on PATH or pass --node with its executable path.')
+ modules = args.node_modules.resolve()
+ if not (modules / 'sharp' / 'package.json').is_file():
+  parser.error(f'sharp was not found in {modules}. Pass --node-modules with the directory containing sharp.')
+ check = subprocess.run([node, '-e', 'require(process.argv[1])', str(modules / 'sharp')],
+                        capture_output=True, text=True)
+ if check.returncode != 0:
+  parser.error(f'Node.js could not load sharp from {modules}. Check the package and its native dependencies:\n{check.stderr.strip()}')
+ dest = args.output.resolve()
  if dest!=ASSETS.resolve():
   assert not dest.exists(),'Output folder must be new.'
   dest.mkdir(parents=True)
@@ -28,7 +42,9 @@ def main():
   assert all('url(' not in v.lower() and '://' not in v and 'href' not in k for e in tree.iter() for k,v in e.attrib.items())
   for size in SIZES:jobs.append({'input':str(svg),'output':str(dest/f'png/{svg.stem}-{size}.png'),'size':size})
  renderer=ROOT/'scripts/Render-NavigationIcons.cjs'
- run=subprocess.run([str(args.node),str(renderer),str(args.node_modules)],input=json.dumps(jobs),capture_output=True,text=True,check=True)
+ run=subprocess.run([node,str(renderer),str(modules)],input=json.dumps(jobs),capture_output=True,text=True)
+ if run.returncode != 0:
+  parser.exit(1, f'Navigation icon rendering failed: {run.stderr.strip()}\n')
  versions=json.loads(run.stdout);versions.update({'pillow':pillow_version,'sizes':SIZES,'supersampling':4,'downsample':'Lanczos3','previous_reflection':'Applied losslessly after downsampling, equivalent to canonical SVG transform.','generator_sha256':sha(Path(__file__)),'renderer_sha256':sha(renderer)})
  (dest/'tool-versions.json').write_text(json.dumps(versions,indent=2),encoding='utf-8')
  results=[]

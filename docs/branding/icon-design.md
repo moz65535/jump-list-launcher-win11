@@ -59,15 +59,15 @@ SVGはsvg/rect/pathのみ。外部参照、image、text、use、script、フィ�
 
 Python / Pillow 12.3.0とNode.js / sharp 0.35.5を使用。sharp内のlibrsvg 2.63.2 / libvips 8.18.7でSVGを各出力サイズの4倍にラスタライズし、Lanczos3で縮小する。PNGはRGBA透過。ICOは正確な各サイズのPNGを9フレームのICOディレクトリに格納する。Windows 11向けのPNGフレーム方式を使用し、旧OS向けDIB方式にはしていない。
 
-この環境での再生成コマンド（リポジトリルート）：
+クローンのルートで、Pillow を利用できる Python と sharp を利用できる Node.js を使います。アプリアイコンの生成は `python scripts/Generate-Branding.py` を使用します。必要に応じて `--node`、`--node-modules`、`--font` を指定できます。
+
+ナビゲーションアイコンは PowerShell 7 で次のように生成します。`--node-modules` に `sharp` フォルダーを直接含む既存ディレクトリを指定します。通常は PATH 上の `node` を使用し、別の Node.js を使う場合は `--node` に実行ファイルを指定します。
 
 ```powershell
-& 'C:\Users\PC_User\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' scripts/Generate-Branding.py `
-  --node 'C:\Users\PC_User\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe' `
-  --node-modules 'C:\Users\PC_User\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\node_modules'
+python scripts/Generate-NavigationIcons.py --node-modules '<sharp を含む node_modules のパス>' --output 'artifacts/navigation-preview'
 ```
 
-通常の環境ではPillowを利用できるPythonと、sharpをローカル解決できるNode.jsで `python scripts/Generate-Branding.py` を使える。必要なら--node/--node-modules/--fontでローカルパスを指定する。依存パッケージの自動インストールやダウンロードはしない。
+`--output` は未作成のディレクトリを指定してください。依存パッケージは事前に利用可能にしておきます。スクリプトによる自動インストールやダウンロードはありません。
 
 文書だけ変更した後のハッシュ再生成は `python scripts/Generate-Branding.py --manifest-only`。同じツールチェーンでは再生成ファイルのハッシュ一致も確認する。
 

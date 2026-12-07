@@ -1,9 +1,43 @@
 # JumpList Launcher for Windows 11
 
+JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右クリックメニュー（JumpList）から、登録したアプリやショートカットを起動するランチャーです。現行版は **Avalonia General** です。
+
+- 複数の JumpList を作成し、それぞれに起動項目とカテゴリを設定できます。
+- 選んだ JumpList をタスクバーに反映し、「前のJumpList」「次のJumpList」で切り替えられます。
+- ランチャーが終了している状態でも、JumpList から登録項目の起動や「前／次」の操作ができます。
+
+## 動作環境と配布予定
+
+**Windows 11 x64** と **.NET 10 Runtime x64**（`Microsoft.NETCore.App` 10.x）が必要です。
+
+配布は、General の発行物一式を展開して使う ZIP 版と、ユーザー単位で導入する Inno Setup 版を予定しています。正式リリースは準備中です。
+
+- **ZIP 版**は、配布時に案内する手順に従って展開し、`Launcher.Avalonia.exe` を起動する形式です。設定・実行モードの詳細は [General 版の案内](src/Launcher.Avalonia/README.md#ビルドモードapp-14e-03)を参照してください。
+- **Inno Setup 版**の導入・更新・アンインストールは [General 版の手順](src/Launcher.Avalonia/README.md#general-のインストール更新削除)を参照してください。通常のアンインストールでは製品データを保持します。配布物の作成手順は [Inno Setup の開発者向け文書](installer/inno/README.md)にあります。
+
+## 開発
+
+.NET 10 SDK と PowerShell 7 を使用します。[開発ルール](AGENTS.md)、[設計判断](docs/DESIGN-DECISIONS.md)、[Avalonia のビルド案内](src/Launcher.Avalonia/README.md)を参照してください。旧 VM ゲートと独自 Setup による検証は、Avalonia の案内に開発履歴として残しています。
+
+## ライセンス
+
+製品本体は [MIT License](LICENSE)（Copyright (c) 2026 moz）です。第三者コード・資産にはそれぞれのライセンスが適用されます。
+
+General 版の配布物では、ZIP の展開先またはインストール先で、実行ファイルと同じフォルダーに [LICENSE](LICENSE)、[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)、各ライセンスの原文を収めた [licenses](licenses/) フォルダーを同梱する方針です。
+
+**This product includes DNG technology under license by Adobe Systems Incorporated.**
+
+## 開発履歴
+
+<details>
+<summary>旧 WPF PoC の構成と検証手順</summary>
+
+比較用に残している旧 WPF PoC の技術資料です。現行の開発・配布手順は上記の Avalonia General の案内を参照してください。
+
 Windows 11 x64 / .NET 10 WPF / C++20 Win32 のPoCです。M3-Aは2026-10-13に正式PASS。
 M3-BではIPC v2、単一インスタンス、ヘルパーからの未起動時復旧を追加しました。M3-Bの外部レビュー・手動確認は未完了です。
 
-## 現在のM3-B構成
+### M3-B の構成
 
 通常の`--next`/`--prev`はHello交換付きv2を優先し、停止中なら同じ出力フォルダのLauncher.exeを
 `--background`で起動します。バックグラウンド起動は最小化し、タスクバーボタンを維持します。
@@ -15,7 +49,7 @@ M3-C2aでは登録済み`.lnk`を参照し、通常EXEをリンク内の引数�
 詳細は[docs/m3-b.md](docs/m3-b.md)、手動手順は[docs/m3-b-smoke.md](docs/m3-b-smoke.md)を参照してください。
 以下のM2章は履歴として残しています。M3-Bとの相違は上記文書を正本とします。
 
-## 現在の機能（M2）
+### M2 の機能
 
 - WPF起動中（最小化中を含む）に、JumpCommand.exe --next / --prev から2グループを切り替えます。
 - グループ0はメモ帳とエクスプローラー、グループ1はWindows PowerShellとコマンドプロンプトです。JumpTaskは対象EXEを直接指定します。
@@ -28,7 +62,7 @@ M3-C2aでは登録済み`.lnk`を参照し、通常EXEをリンク内の引数�
 - アイテム編集UI、.lnk/.url/Steamアイテム、権限昇格、トレイ、Peek、自動起動、M3は未実装です。
 - 常駐は「WPFを起動したまま、必要に応じて最小化する」運用です。ウィンドウを閉じると終了します。
 
-## 必要な開発環境
+### 必要な開発環境
 
 - Windows 11 x64、Visual Studio 2026
 - .NET 10 SDK（global.jsonは10.0.100以上の.NET 10 feature bandを許容）
@@ -38,7 +72,7 @@ M3-C2aでは登録済み`.lnk`を参照し、通常EXEをリンク内の引数�
 
 [MSVCの公式資料](https://learn.microsoft.com/en-us/cpp/overview/what-s-new-for-msvc?view=msvc-180)
 
-## 構成
+### 構成
 
 ```text
 JumpListLauncher.sln           Visual Studio用、全4プロジェクト
@@ -60,12 +94,11 @@ scripts/LauncherShortcut.cs          ショートカットCOM操作と読み戻�
 docs/verification.md           M1/M2の検証結果・変更ファイル一覧
 ```
 
-## 正式なビルド・テスト手順
+### 当時のビルド・テスト手順
 
-実行前に同じログオンセッションのLauncherを終了してください。IPCテストは製品のパイプ名を使用するため、既存の受信プロセスがあると失敗します。Debug/Releaseのテストは並行実行しないでください。
+クローンしたリポジトリのルートで PowerShell 7 を開きます。実行前に同じログオンセッションのLauncherを終了してください。IPCテストは製品のパイプ名を使用するため、既存の受信プロセスがあると失敗します。Debug/Releaseのテストは並行実行しないでください。
 
 ```powershell
-Set-Location 'C:\Users\PC_User\Documents\Codex\Projects\jump-list-launcher-win11'
 .\scripts\Test.ps1 -Configuration Debug
 .\scripts\Test.ps1 -Configuration Release
 
@@ -78,7 +111,7 @@ Test.ps1はC++11ケースとC#62ケースを実行します。M1の44ケース�
 
 内部ロジックのテストと実Shell登録テストを分けています。WpfLifecycleTestsとJumpListShellTestsの実WPF試験はExplorerが動作するWindowsデスクトップを必要とし、このアプリのJumpListを更新します。モック成功やApply成功を、メニューの実画面表示の証明とは扱いません。
 
-## Visual Studio / MSBuild
+### Visual Studio / MSBuild
 
 JumpListLauncher.sln を開き、Debug/x64 または Release/x64 でビルドしてください。LauncherをスタートアッププロジェクトにしてF5で起動します。ソリューション構造と既存のJumpCommandへの依存関係は維持しています。
 
@@ -91,7 +124,7 @@ msbuild JumpListLauncher.sln /restore /m /p:Configuration=Release /p:Platform=x6
 
 xUnitはテストエクスプローラーからも実行できます。C++のテストはTest.ps1またはartifacts/native/x64/<Configuration>/JumpCommand.Tests.exeで実行します。
 
-## dotnet CLI
+### dotnet CLI
 
 ```powershell
 dotnet build Launcher.Managed.sln -c Debug
@@ -103,7 +136,7 @@ dotnet run --project src/Launcher/Launcher.csproj -c Debug --no-build
 
 C++を含む全体ソリューションを直接dotnet buildする運用は対象外です。Visual Studio MSBuildまたはBuild.ps1を使用してください。
 
-## 出力先と動作確認
+### 出力先と動作確認
 
 - C++: artifacts/native/x64/Debug または Release
 - WPF: src/Launcher/bin/<Configuration>/net10.0-windows
@@ -129,7 +162,7 @@ $commandProcess.ExitCode  # 成功時0
 
 --prevでも同様です。WPFを閉じた後は終了コード3になります。2グループではNEXTとPREVIOUSの循環結果は同じですが、コマンド自体は別々に識別・記録しています。
 
-## タスクバー・ショートカット・実画面確認
+### タスクバー・ショートカット・実画面確認
 
 起動時の通常ウィンドウ表示は維持しました。ShowInTaskbar=trueで、標準の最小化・左クリック復元・閉じる操作を利用します。最小化中もJumpListを更新します。
 
@@ -143,13 +176,13 @@ artifacts/shortcuts/Launcher.Release.lnkを作成し、対象EXEとAppUserModelI
 
 ピン留めする場合はユーザー自身で生成ショートカットから操作してください。古いショートカットのIDが異なる場合は重複アイコンになり得ます。エージェントは既存ピンを変更しません。実際の右クリックメニュー、アプリ直接起動、更新反映、アイコン・日本語タイトル、黒窓、ピンの整合はdocs/manual-verification.mdのM2手順で確認してください。
 
-## IPC成功と計測の意味
+### IPC成功と計測の意味
 
 8バイトのIPC形式はM1のままです。M2のOKAYはApplyと拒否項目確認・状態確定までの成功で、Explorerの実画面反映や保存成功を保証する応答ではありません。応答喪失時の自動再送はありません。
 
 WPFはDispatcher待機、Apply、受信から応答までをStopwatchで計測します。C++はwWinMain入口から送信開始までをQueryPerformanceCounterで計測します（Windowsローダーの時間は含みません）。プロセス間の日時を引き算していません。今回の最大実測はApply約64.5ms、受信から応答約131.5msで、既存の1000ms/1500ms期限は維持しています。実画面への反映時間は別途目視確認が必要です。
 
-## review.diff
+### review.diff
 
 ```powershell
 .\scripts\Export-ReviewDiff.ps1
@@ -167,10 +200,4 @@ WPFはDispatcher待機、Apply、受信から応答までをStopwatchで計測�
 
 通常のGitインデックスと作業ツリーは変更しません。bin、obj、artifacts、実行ファイル・DLL・PDB等の成果物は.gitignoreで除外します。commit / pushは実行していません。
 
-## ライセンス
-
-製品本体は [MIT License](LICENSE)（Copyright (c) 2026 moz）です。第三者コード・資産にはそれぞれのライセンスが適用されます。
-
-General 版では、ZIP の展開先またはインストール先で、実行ファイルと同じフォルダーの LICENSE と THIRD-PARTY-NOTICES.txt を開いてください。原文は同じ場所の licenses フォルダーにあり、オフラインでも参照できます。既存の Windows 11 x64 と .NET Runtime 10 x64 の導入手順は [General 版の案内](src/Launcher.Avalonia/README.md) を参照してください。
-
-**This product includes DNG technology under license by Adobe Systems Incorporated.**
+</details>
