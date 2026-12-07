@@ -35,11 +35,19 @@ Files distributed with General (Windows x64)
   See licenses/Wuffs-LICENSE (Apache License 2.0).
 * Adobe DNG SDK 1.4.0 (in Skia).
   See licenses/DNG-SDK-LICENSE, licenses/DNG-SDK-NOTICE and
-  licenses/DNG-SDK-PATENTS.
+  licenses/DNG-SDK-PATENTS. Its fingerprint code is derived from the
+  RSA Data Security, Inc. MD5 Message-Digest Algorithm.
+  See licenses/DNG-SDK-RSA-MD5-NOTICE.txt and
+  licenses/DNG-SDK-Lossless-JPEG-NOTICE.txt for the source notices.
 * Avalonia.Angle.Windows.Natives 2.1.27548.20260419 (av_libglesv2.dll)
   — The ANGLE Project Authors. See licenses/ANGLE-LICENSE and
   licenses/ANGLE-xxHash-LICENSE. The Abseil Apache License 2.0 is
   included in licenses/ANGLE-Abseil-LICENSE for conditional applicability.
+  For Chromium base helpers, see licenses/ANGLE-Chromium-base-LICENSE.
+  Khronos EGL, GLES and KHR header notices are reproduced in
+  licenses/ANGLE-Khronos-header-NOTICES.txt, with the Apache-2.0 and MIT texts
+  in licenses/ANGLE-Khronos-Apache-2.0.txt and licenses/ANGLE-Khronos-MIT.txt.
+  The Khronos notices are included for conditional applicability.
 
 Additional notices for the installer distribution
 
