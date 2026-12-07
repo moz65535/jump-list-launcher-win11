@@ -9,6 +9,8 @@
     <CopyDebugSymbolFilesFromPackages>false</CopyDebugSymbolFilesFromPackages>
   </PropertyGroup>
   <ItemGroup>
+    <AvaloniaResource Include="..\..\assets\branding\final\icon-stable-128.png"
+                      Link="Assets/ProductIcon.png" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
     <PackageReference Include="ShellInterop.Core" Version="0.2.0-preview.2" />
@@ -22,11 +24,12 @@
   <ItemGroup Condition="'$(LauncherShellMode)' != 'General'">
     <Compile Remove="GeneralShellSetup.cs" />
   </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' == 'General'">
+  <ItemGroup Condition="'$(LauncherShellMode)' == 'General' Or '$(LauncherShellMode)' == 'UiReview'">
     <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.txt"
-          Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\..\licenses\**\*"
-          Link="licenses\%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+          Link="licenses\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="ExcludeGeneralDebugSymbols" AfterTargets="ResolvePackageAssets"
           Condition="'$(LauncherShellMode)' == 'General'">

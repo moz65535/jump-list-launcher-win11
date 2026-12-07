@@ -68,6 +68,7 @@ internal sealed partial class DirectEditorWindow : Window
         selection = new(draft.JumpLists[0].Id);
         App.ApplyTheme(draft.Theme);
 
+        var about = Button("バージョン情報", ShowAbout);
         var toolbar = Buttons(
             Button("保存", async () => await Save()),
             Button("取消", Discard),
@@ -76,7 +77,8 @@ internal sealed partial class DirectEditorWindow : Window
             Button("次のJumpList", () => Navigate(true)),
             Button("設定", Preferences),
             Button("診断", Diagnostics),
-            Button("プレビュー開閉", TogglePreview));
+            Button("プレビュー開閉", TogglePreview),
+            about);
         measurementRecovery = Button("測定状態を確認・復旧", () => OpenSlotSettings(this));
         measurementRecovery.IsVisible = false;
         toolbar.Children.Add(measurementRecovery);
@@ -137,7 +139,7 @@ internal sealed partial class DirectEditorWindow : Window
         {
             Message($"設定を読み込めません。設定ファイルを保全しました。 {loaded.Status} {loaded.Error?.Message} 修復またはバックアップの確認後に再起動してください。");
             panes.IsEnabled = false;
-            foreach (var button in toolbar.Children.OfType<Button>().Where(button => button != measurementRecovery && (string?)button.Content != "診断"))
+            foreach (var button in toolbar.Children.OfType<Button>().Where(button => button != about && button != measurementRecovery && (string?)button.Content != "診断"))
                 button.IsEnabled = false;
         }
         else Message(review ? "隔離確認用。実Shellへの発行と項目起動は無効です。" :
