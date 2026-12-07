@@ -1,0 +1,52 @@
+JumpList Launcher Avalonia — Third-party notices
+
+Third-party code and assets are subject to their respective licenses.
+Open the files in the adjacent licenses directory to read the full terms,
+copyright notices, and attributions offline.
+
+This product includes DNG technology under license by Adobe Systems Incorporated.
+
+Files distributed with General (Windows x64)
+
+* Avalonia 12.2.1 (Avalonia, Desktop, FreeDesktop, FreeDesktop.AtSpi,
+  HarfBuzz, Native, Remote.Protocol, Skia, Themes.Fluent, Win32,
+  Win32.Automation, X11 and their Avalonia assemblies).
+  AvaloniaUI OÜ and the contributors identified in the upstream notices.
+  See licenses/Avalonia-LICENSE.md and licenses/Avalonia-NOTICE.md.
+
+* MicroCom.Runtime 0.11.7 — Nikita Tsukanov.
+  See licenses/MicroCom-LICENSE.
+* Tmds.DBus.Protocol 0.94.1 — Alp Toker, Other Contributors, Tom Deseyn.
+  See licenses/Tmds.DBus-COPYING.
+* ShellInterop.Core 0.2.0-preview.2 and ShellInterop.JumpList 0.2.0-preview.5
+  — moz. Both packages use the identical licenses/ShellInterop.Core-LICENSE.
+* Microsoft.NETCore.App.Host.win-x64 10.0.15 (.NET apphost in
+  Launcher.Avalonia.exe) — .NET Foundation and Contributors.
+  See licenses/dotnet-host-LICENSE.TXT and
+  licenses/dotnet-host-THIRD-PARTY-NOTICES.TXT.
+
+* SkiaSharp and SkiaSharp.NativeAssets.Win32 3.119.4, HarfBuzzSharp and
+  HarfBuzzSharp.NativeAssets.Win32 8.3.1.3 — Xamarin, Inc. and Microsoft
+  Corporation. All four packages use the identical licenses/SkiaSharp-LICENSE.txt.
+  The full common native notices are in
+  licenses/SkiaSharp-HarfBuzzSharp-THIRD-PARTY-NOTICES.txt.
+  See also licenses/HarfBuzz-COPYING for the pinned HarfBuzz source.
+* Wuffs (in Skia) — Copyright 2017 The Wuffs Authors.
+  See licenses/Wuffs-LICENSE (Apache License 2.0).
+* Adobe DNG SDK 1.4.0 (in Skia).
+  See licenses/DNG-SDK-LICENSE, licenses/DNG-SDK-NOTICE and
+  licenses/DNG-SDK-PATENTS.
+* Avalonia.Angle.Windows.Natives 2.1.27548.20260419 (av_libglesv2.dll)
+  — The ANGLE Project Authors. See licenses/ANGLE-LICENSE and
+  licenses/ANGLE-xxHash-LICENSE. The Abseil Apache License 2.0 is
+  included in licenses/ANGLE-Abseil-LICENSE for conditional applicability.
+
+Additional notices for the installer distribution
+
+* The installer is built with Inno Setup 7.1.1
+  (https://jrsoftware.org/). See licenses/InnoSetup-LICENSE.txt.
+* The installer is made using RemObjects Pascal Script, available at
+  https://github.com/remobjects/pascalscript and in the Inno Setup sources at
+  https://github.com/jrsoftware/issrc/tree/is-7_1_1/Components/UniPs.
+  See licenses/RemObjects-Pascal-Script-LICENSE.md.
+* The installer uses the LZMA SDK. See licenses/LZMA-SDK-7zC.txt.

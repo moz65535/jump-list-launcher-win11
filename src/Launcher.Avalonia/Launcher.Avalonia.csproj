@@ -22,6 +22,12 @@
   <ItemGroup Condition="'$(LauncherShellMode)' != 'General'">
     <Compile Remove="GeneralShellSetup.cs" />
   </ItemGroup>
+  <ItemGroup Condition="'$(LauncherShellMode)' == 'General'">
+    <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.txt"
+          Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\licenses\**\*"
+          Link="licenses\%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <Target Name="ExcludeGeneralDebugSymbols" AfterTargets="ResolvePackageAssets"
           Condition="'$(LauncherShellMode)' == 'General'">
     <ItemGroup>

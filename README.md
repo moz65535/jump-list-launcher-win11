@@ -166,3 +166,11 @@ WPFはDispatcher待機、Apply、受信から応答までをStopwatchで計測�
 5. 一時インデックスを削除し、GIT_INDEX_FILEを元に戻す。
 
 通常のGitインデックスと作業ツリーは変更しません。bin、obj、artifacts、実行ファイル・DLL・PDB等の成果物は.gitignoreで除外します。commit / pushは実行していません。
+
+## ライセンス
+
+製品本体は [MIT License](LICENSE)（Copyright (c) 2026 moz）です。第三者コード・資産にはそれぞれのライセンスが適用されます。
+
+General 版では、ZIP の展開先またはインストール先で、実行ファイルと同じフォルダーの LICENSE と THIRD-PARTY-NOTICES.txt を開いてください。原文は同じ場所の licenses フォルダーにあり、オフラインでも参照できます。既存の Windows 11 x64 と .NET Runtime 10 x64 の導入手順は [General 版の案内](src/Launcher.Avalonia/README.md) を参照してください。
+
+**This product includes DNG technology under license by Adobe Systems Incorporated.**
