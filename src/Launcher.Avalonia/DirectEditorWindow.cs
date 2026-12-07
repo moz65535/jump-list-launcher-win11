@@ -346,7 +346,7 @@ internal sealed partial class DirectEditorWindow : Window
         preview.Children.Add(Buttons(
             Button("編集中", () => SelectPreview(false)),
             Button("反映済み", () => SelectPreview(true))));
-        preview.Children.Add(Label(publishedView ? "反映済みの構成" : "編集中の構成", true));
+        preview.Children.Add(Label(publishedView ? "反映済みの構成（Explorer上の表示は未確認）" : "編集中の構成", true));
         preview.Children.Add(Label(PublicationText(selection.ListId)));
         if (!publication.RecoveryRequired &&
             publication.LastOutcome is DirectShellOutcome.RemovalPending or DirectShellOutcome.RemovalUnverified)
@@ -711,8 +711,8 @@ internal sealed partial class DirectEditorWindow : Window
 
     private static string OutcomeText(DirectShellOutcome result) => result switch
     {
-        DirectShellOutcome.Normal => "反映済み。",
-        DirectShellOutcome.Alternative => "Tasks代替で反映済み。",
+        DirectShellOutcome.Normal => "反映済み（Explorer上の表示は未確認）。",
+        DirectShellOutcome.Alternative => "Tasks代替で反映済み（Explorer上の表示は未確認）。",
         DirectShellOutcome.Deleted => "JumpListを削除しました。",
         DirectShellOutcome.Unknown => "Shell状態不明。明示再反映による復旧が必要です。",
         DirectShellOutcome.StateSaveFailed => "発行状態または除外情報の保存に失敗しました。診断で復旧の要否を確認してください。",
