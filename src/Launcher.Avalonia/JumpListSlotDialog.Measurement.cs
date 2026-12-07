@@ -27,6 +27,8 @@ internal sealed partial class JumpListSlotDialog
     private SlotMeasurementSession? measurementSession;
     private Guid? confirmedSession;
 
+    internal string? MeasurementCompletionNotice { get; private set; }
+
     private Control MeasurementControls(DirectShellService? service, Func<string, Task<DirectShellOutcome>?>? simulate,
         Func<Task<DirectShellOutcome>>? prepareFakeAction)
     {
@@ -41,6 +43,7 @@ internal sealed partial class JumpListSlotDialog
         panel.Children.Add(measurementFeedback);
         beginMeasurement.Click += async (_, _) =>
         {
+            MeasurementCompletionNotice = null;
             var conditions = CaptureConditions();
             await RunMeasurement(() => Task.Run(() => settings.WithSettledJournal(values =>
                 service.StartMeasurement(conditions with { Registry = values }))));
@@ -54,12 +57,12 @@ internal sealed partial class JumpListSlotDialog
         {
             if (measurementSession is not { } session || confirmConditions.IsChecked != true) return;
             var conditions = CaptureConditions();
-            await RunMeasurement(() => Task.Run(() => service.FinishMeasurement(session.Id, conditions)));
+            await FinishMeasurement(service, session, conditions);
         };
         restoreMeasurement.Click += async (_, _) =>
         {
             if (measurementSession is { } session)
-                await RunMeasurement(() => Task.Run(() => service.FinishMeasurement(session.Id, null)));
+                await FinishMeasurement(service, session, null);
         };
         confirmConditions.IsCheckedChanged += (_, _) => RefreshMeasurement();
         if (simulate is not null && prepareFakeAction is not null)
@@ -93,7 +96,36 @@ internal sealed partial class JumpListSlotDialog
             screen?.Bounds.Width, screen?.Bounds.Height);
     }
 
-    private async Task RunMeasurement(Func<Task<DirectShellOutcome>> run, bool preparing = false)
+    private Task FinishMeasurement(DirectShellService service, SlotMeasurementSession session,
+        SlotMeasurementConditions? conditions) =>
+        RunMeasurement(() => Task.Run(() => service.FinishMeasurement(session.Id, conditions)),
+            completion: outcome => MeasurementNotice(service, session, conditions is not null, outcome));
+
+    private static string MeasurementNotice(DirectShellService service, SlotMeasurementSession session,
+        bool finishing, DirectShellOutcome outcome)
+    {
+        if (outcome == DirectShellOutcome.Unknown) return "復旧の完了を確認できません。測定状態を確認してください。";
+        if (outcome == DirectShellOutcome.Busy) return "別の操作が進行中です。測定状態を確認してください。";
+        if (outcome is not (DirectShellOutcome.Normal or DirectShellOutcome.Alternative))
+            return "構成を復旧できませんでした。測定状態を確認してください。";
+
+        try
+        {
+            var (remaining, result, recovery) = service.ReadMeasurement();
+            if (remaining is null && !string.IsNullOrEmpty(recovery))
+            {
+                if (!finishing) return "測定を中止し、" + recovery;
+                if (result is { Confirmed: true } && result.Started == session.Started)
+                    return "測定が完了しました。" + recovery;
+                return recovery;
+            }
+        }
+        catch (Exception ex) when (JumpListSlotJournalStore.IsStorageFailure(ex)) { }
+        return "復旧の完了を確認できません。測定状態を確認してください。";
+    }
+
+    private async Task RunMeasurement(Func<Task<DirectShellOutcome>> run, bool preparing = false,
+        Func<DirectShellOutcome, string>? completion = null)
     {
         if (measurementBusy) return;
         measurementBusy = true;
@@ -102,7 +134,9 @@ internal sealed partial class JumpListSlotDialog
         {
             RefreshMeasurement();
             var result = await run();
-            measurementFeedback.Text = result switch
+            if (completion is not null)
+                MeasurementCompletionNotice = completion(result);
+            measurementFeedback.Text = (completion is not null ? MeasurementCompletionNotice : null) ?? (result switch
             {
                 DirectShellOutcome.Normal when preparing => "模擬の通常構成を反映しました。測定を開始できます。",
                 DirectShellOutcome.Normal or DirectShellOutcome.Alternative or DirectShellOutcome.Skipped => "",
@@ -116,7 +150,7 @@ internal sealed partial class JumpListSlotDialog
                 DirectShellOutcome.Busy when measurementSession is not null => "測定中です。測定を終了するか、構成を復旧してください。",
                 DirectShellOutcome.Busy => "別の操作が進行中です。完了後に再試行してください。",
                 _ => "処理の完了を確認できません。復旧が必要です。"
-            };
+            });
         }
         finally
         {

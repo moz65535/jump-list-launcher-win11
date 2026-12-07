@@ -12,6 +12,8 @@ JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右ク
 
 正式リリースは準備中です。公開後は [GitHub Releases](https://github.com/moz65535/jump-list-launcher-win11/releases) のリリース添付ファイルから Inno Setup のインストーラー（`*-setup.exe`）を入手してください。正式配布はインストーラー版のみです。
 
+初回正式版（1.0.0）のインストーラーとアプリはコード署名されていません。Windows が発行元不明などの警告を表示する場合があります。公式リリースに掲載する SHA-256 と、入手したインストーラーの SHA-256 を照合できます。チェックサムはコード署名の代替ではありません。
+
 1. [.NET 10 の公式ダウンロード](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0)から Windows 用 .NET Runtime の x64 版を導入し、インストーラーを実行します。
 2. スタートメニューの「JumpList Launcher Avalonia」から起動し、そのショートカットをタスクバーにピン留めします。
 3. 起動項目を登録して「保存」し、「明示反映」を押します。タスクバーのピンを右クリックして表示を確認します。

@@ -22,7 +22,9 @@ internal sealed partial class DirectEditorWindow : Window
     private readonly TreeView tree = new();
     private readonly StackPanel editor = new() { Spacing = 8 };
     private readonly StackPanel preview = new() { Spacing = 8 };
+    private const string MeasurementBlockedNotice = "測定中です。「測定状態を確認・復旧」から測定を終了してください。";
     private readonly TextBlock status = Label("");
+    private string? measurementNotice;
     private readonly Grid panes = new() { ColumnDefinitions = new("240,5,*,5,0.7*") };
     private readonly DockPanel root = new() { Margin = new Thickness(12) };
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromMilliseconds(750) };
@@ -183,7 +185,11 @@ internal sealed partial class DirectEditorWindow : Window
         return row;
     }
 
-    private void Message(string text) => status.Text = text;
+    private void Message(string text)
+    {
+        status.Text = text;
+        measurementNotice = null;
+    }
 
     private void RefreshPublication()
     {
@@ -774,7 +780,7 @@ internal sealed partial class DirectEditorWindow : Window
     {
         RefreshPublication();
         if (!measurementActive) return false;
-        Message("測定中です。「測定状態を確認・復旧」から測定を終了してください。");
+        Message(MeasurementBlockedNotice);
         return true;
     }
 
@@ -791,6 +797,12 @@ internal sealed partial class DirectEditorWindow : Window
         SettingsDialog.FitToScreen(counts, owner);
         await counts.ShowDialog(owner);
         RefreshPublication();
+        if (counts.MeasurementCompletionNotice is { } notice &&
+            (string.IsNullOrEmpty(status.Text) || status.Text == MeasurementBlockedNotice || status.Text == measurementNotice))
+        {
+            status.Text = notice;
+            measurementNotice = notice;
+        }
     }
 
     private Task<DirectShellOutcome> PrepareReviewPublication() =>
