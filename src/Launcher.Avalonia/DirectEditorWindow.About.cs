@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
@@ -20,23 +18,10 @@ internal sealed partial class DirectEditorWindow
         using var icon = new Bitmap(iconStream);
         var info = new AboutInfo("JumpList Launcher", version ?? assembly.GetName().Version!.ToString(),
             "Avalonia / Windows x64", "Copyright © 2026 moz", icon,
-            new Uri("https://github.com/moz65535/jump-list-launcher-win11"), "MIT License");
+            RepositoryUrl, "MIT License");
 
-        await new AboutWindow(info, owner => OpenRepository(owner, info.Repository),
+        await new AboutWindow(info, owner => OpenExternalLink(owner, "GitHub", info.Repository),
             owner => ShowDocument(owner, "LICENSE"), ShowNotices).ShowDialog(this);
-    }
-
-    private static async Task OpenRepository(Window owner, Uri repository)
-    {
-        try
-        {
-            using var browser = Process.Start(new ProcessStartInfo(repository.AbsoluteUri) { UseShellExecute = true });
-        }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
-        {
-            await new TextViewerWindow("GitHub を開けません", $"{repository}{Environment.NewLine}{ex.Message}")
-                .ShowDialog(owner);
-        }
     }
 
     private static async Task ShowDocument(Window owner, string relativePath)

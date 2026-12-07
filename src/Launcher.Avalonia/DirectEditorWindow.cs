@@ -68,17 +68,14 @@ internal sealed partial class DirectEditorWindow : Window
         selection = new(draft.JumpLists[0].Id);
         App.ApplyTheme(draft.Theme);
 
-        var about = Button("バージョン情報", ShowAbout);
         var toolbar = Buttons(
             Button("保存", async () => await Save()),
             Button("取消", Discard),
             Button("明示反映", Apply),
             Button("前のJumpList", () => Navigate(false)),
             Button("次のJumpList", () => Navigate(true)),
-            Button("設定", Preferences),
-            Button("診断", Diagnostics),
-            Button("プレビュー開閉", TogglePreview),
-            about);
+            Button("プレビュー開閉", TogglePreview));
+        toolbar.Children.Add(CreateToolbarMenu());
         measurementRecovery = Button("測定状態を確認・復旧", () => OpenSlotSettings(this));
         measurementRecovery.IsVisible = false;
         toolbar.Children.Add(measurementRecovery);
@@ -139,7 +136,7 @@ internal sealed partial class DirectEditorWindow : Window
         {
             Message($"設定を読み込めません。設定ファイルを保全しました。 {loaded.Status} {loaded.Error?.Message} 修復またはバックアップの確認後に再起動してください。");
             panes.IsEnabled = false;
-            foreach (var button in toolbar.Children.OfType<Button>().Where(button => button != about && button != measurementRecovery && (string?)button.Content != "診断"))
+            foreach (var button in toolbar.Children.OfType<Button>().Where(button => button != measurementRecovery))
                 button.IsEnabled = false;
         }
         else Message(review ? "隔離確認用。実Shellへの発行と項目起動は無効です。" :
@@ -758,8 +755,6 @@ internal sealed partial class DirectEditorWindow : Window
             Margin = new Thickness(16), Spacing = 8,
             Children = { Label("テーマ"), theme, sync, custom, Label("絵文字の追加・削除・順序はテキストで編集できます。"), palette }
         };
-        if (slotSettings is not null)
-            preferences.Children.Add(Button("JumpList表示件数…", () => OpenSlotSettings(dialog)));
         preferences.Children.Add(Buttons(Button("適用", () => Finish(true)), Button("取消", () => Finish(false))));
         dialog.Content = preferences;
         Task Finish(bool accepted) { dialog.Close(accepted); return Task.CompletedTask; }

@@ -10,10 +10,13 @@ JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右ク
 
 **Windows 11 x64** と **.NET 10 Runtime x64**（`Microsoft.NETCore.App` 10.x）が必要です。
 
-配布は、General の発行物一式を展開して使う ZIP 版と、ユーザー単位で導入する Inno Setup 版を予定しています。正式リリースは準備中です。
+正式リリースは準備中です。公開後は [GitHub Releases](https://github.com/moz65535/jump-list-launcher-win11/releases) のリリース添付ファイルから Inno Setup のインストーラー（`*-setup.exe`）を入手してください。正式配布はインストーラー版のみです。
 
-- **ZIP 版**は、配布時に案内する手順に従って展開し、`Launcher.Avalonia.exe` を起動する形式です。設定・実行モードの詳細は [General 版の案内](src/Launcher.Avalonia/README.md#ビルドモードapp-14e-03)を参照してください。
-- **Inno Setup 版**の導入・更新・アンインストールは [General 版の手順](src/Launcher.Avalonia/README.md#general-のインストール更新削除)を参照してください。通常のアンインストールでは製品データを保持します。配布物の作成手順は [Inno Setup の開発者向け文書](installer/inno/README.md)にあります。
+1. [.NET 10 の公式ダウンロード](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0)から Windows 用 .NET Runtime の x64 版を導入し、インストーラーを実行します。
+2. スタートメニューの「JumpList Launcher Avalonia」から起動し、そのショートカットをタスクバーにピン留めします。
+3. 起動項目を登録して「保存」し、「明示反映」を押します。タスクバーのピンを右クリックして表示を確認します。
+
+詳しい操作・更新・バックアップは [ユーザーガイド](docs/USER-GUIDE.md) を参照してください。表示件数やカテゴリの表示は Windows が決定します。不具合は [GitHub Issues](https://github.com/moz65535/jump-list-launcher-win11/issues) で報告してください。
 
 ## 開発
 
@@ -23,7 +26,7 @@ JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右ク
 
 製品本体は [MIT License](LICENSE)（Copyright (c) 2026 moz）です。第三者コード・資産にはそれぞれのライセンスが適用されます。
 
-General 版の配布物では、ZIP の展開先またはインストール先で、実行ファイルと同じフォルダーに [LICENSE](LICENSE)、[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)、各ライセンスの原文を収めた [licenses](licenses/) フォルダーを同梱する方針です。
+正式インストーラーでは、実行ファイルと同じフォルダーに [LICENSE](LICENSE)、[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)、各ライセンスの原文を収めた [licenses](licenses/) フォルダーを配置する方針です。
 
 **This product includes DNG technology under license by Adobe Systems Incorporated.**
 

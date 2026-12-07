@@ -2,6 +2,8 @@
 
 [公式ダウンロード](https://jrsoftware.org/inno-setup/downloads)から入手した Inno Setup 7.1.1 の `ISCC.exe` を PowerShell 7 から使用します。入力は General の Release / win-x64 / .NET 10 Framework-dependent の発行物一式です。製品の識別子・必要ランタイム・更新と削除の仕様は [Launcher.Avalonia README](../../src/Launcher.Avalonia/README.md) を参照してください。
 
+この EXE が一般ユーザー向けの唯一の正式配布物です（[DEC-012](../../docs/DESIGN-DECISIONS.md#dec-012-general-の正式配布経路をインストーラーに統一)）。ビルド済み ZIP は開発・内部検証用です。
+
 ## 作業領域
 
 リポジトリ外に空の作業領域を用意し、次の構成にします。`payload` には発行ディレクトリの中身を階層ごとコピーします。既存の発行物を使う場合は由来とチェックサムを確認します。
