@@ -8,6 +8,7 @@
 AppId={{A762261D-1DCA-4BB5-B481-0249DB892456}
 AppName={#ProductName}
 AppVersion={#InstallerVersion}
+VersionInfoVersion={#InstallerVersion}
 AppPublisher=Moz
 DefaultDirName={#InstallPath}
 DisableDirPage=yes
