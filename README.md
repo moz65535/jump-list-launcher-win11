@@ -6,17 +6,27 @@ JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右ク
 - 選んだ JumpList をタスクバーに反映し、「前のJumpList」「次のJumpList」で切り替えられます。
 - ランチャーが終了している状態でも、JumpList から登録項目の起動や「前／次」の操作ができます。
 
-## 動作環境と配布予定
+## 画面
+
+### メイン画面
+
+![JumpList のカテゴリと起動項目を編集し、右側でプレビューするメイン画面](docs/images/main.png)
+
+### タスクバーの JumpList
+
+![登録項目と前後のリストへ切り替えるタスクを表示したタスクバーの右クリックメニュー](docs/images/taskbar-jumplist.png)
+
+## 動作環境と入手方法
 
 **Windows 11 x64** と **.NET 10 Runtime x64**（`Microsoft.NETCore.App` 10.x）が必要です。
 
-正式リリースは準備中です。公開後は [GitHub Releases](https://github.com/moz65535/jump-list-launcher-win11/releases) のリリース添付ファイルから Inno Setup のインストーラー（`*-setup.exe`）を入手してください。正式配布はインストーラー版のみです。
+正式リリースは準備中です。公開後は [GitHub Releases](https://github.com/moz65535/jump-list-launcher-win11/releases) のリリース添付ファイルから Inno Setup のインストーラー（`JumpListLauncher.Avalonia-win-x64-1.0.0-setup.exe`）を入手してください。正式配布はインストーラー版のみです。
 
 初回正式版（1.0.0）のインストーラーとアプリはコード署名されていません。Windows が発行元不明などの警告を表示する場合があります。公式リリースに掲載する SHA-256 と、入手したインストーラーの SHA-256 を照合できます。チェックサムはコード署名の代替ではありません。
 
 1. [.NET 10 の公式ダウンロード](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0)から Windows 用 .NET Runtime の x64 版を導入し、インストーラーを実行します。
 2. スタートメニューの「JumpList Launcher Avalonia」から起動し、そのショートカットをタスクバーにピン留めします。
-3. 起動項目を登録して「保存」し、「明示反映」を押します。タスクバーのピンを右クリックして表示を確認します。
+3. 起動項目を追加して「保存」で設定を記録し、「明示反映」で Windows に登録します。タスクバーのピンを右クリックして表示を確認します。
 
 詳しい操作・更新・バックアップは [ユーザーガイド](docs/USER-GUIDE.md) を参照してください。表示件数やカテゴリの表示は Windows が決定します。不具合は [GitHub Issues](https://github.com/moz65535/jump-list-launcher-win11/issues) で報告してください。
 
@@ -28,7 +38,7 @@ JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右ク
 
 製品本体は [MIT License](LICENSE)（Copyright (c) 2026 moz）です。第三者コード・資産にはそれぞれのライセンスが適用されます。
 
-正式インストーラーでは、実行ファイルと同じフォルダーに [LICENSE](LICENSE)、[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)、各ライセンスの原文を収めた [licenses](licenses/) フォルダーを配置する方針です。
+正式インストーラーでは、実行ファイルと同じフォルダーに [LICENSE](LICENSE)、[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)、各ライセンスの原文を収めた [licenses](licenses/) フォルダーを配置します。
 
 **This product includes DNG technology under license by Adobe Systems Incorporated.**
 
