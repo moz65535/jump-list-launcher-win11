@@ -1,10 +1,10 @@
 
-#if LAUNCHER_GENERAL
 using Launcher.AvaloniaApp;
 
-internal static class JumpListSlotChecks
+public sealed class JumpListSlotTests
 {
-    internal static void Run()
+    [Fact]
+    public void RegistryValidationAndRecovery()
     {
         string root = Path.Combine(Path.GetTempPath(), "jll-slot-check-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -225,4 +225,3 @@ internal static class JumpListSlotChecks
         }
     }
 }
-#endif

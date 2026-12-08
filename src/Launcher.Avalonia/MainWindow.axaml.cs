@@ -18,14 +18,10 @@ public sealed partial class MainWindow
         DragDrop.AddDragLeaveHandler(itemDropArea, (_, _) =>
         {
             itemDropHighlight.IsVisible = false;
-#if LAUNCHER_GENERAL
             ClearItemReorderCue();
-#endif
         });
         DragDrop.AddDropHandler(itemDropArea, OnItemDrop);
-#if LAUNCHER_GENERAL
         ConnectItemReorder();
-#endif
     }
 
     private bool CanAcceptDrop(DragEventArgs e) =>
@@ -33,9 +29,7 @@ public sealed partial class MainWindow
 
     private void OnItemDragOver(object? sender, DragEventArgs e)
     {
-#if LAUNCHER_GENERAL
         if (TryHandleItemReorder(e, drop: false)) return;
-#endif
         bool accepted = CanAcceptDrop(e);
         itemDropHighlight.IsVisible = accepted;
         e.DragEffects = accepted ? DropRegistration.Effect(e.DragEffects) : DragDropEffects.None;
@@ -44,9 +38,7 @@ public sealed partial class MainWindow
 
     private void OnItemDrop(object? sender, DragEventArgs e)
     {
-#if LAUNCHER_GENERAL
         if (TryHandleItemReorder(e, drop: true)) return;
-#endif
         itemDropHighlight.IsVisible = false;
         e.Handled = true;
         bool accepted = CanAcceptDrop(e);
@@ -124,7 +116,6 @@ public sealed partial class MainWindow
 
     private void SaveSettings(bool allowDeferral)
     {
-#if LAUNCHER_GENERAL
         // Editing callers keep their accepted changes in memory on deferral.
         if (!allowDeferral) store.Save(settings);
         var deferredReason = allowDeferral ? store.SaveOrDefer(settings) : null;
@@ -139,9 +130,6 @@ public sealed partial class MainWindow
             return;
         }
         if (wasPending) refreshShellControls();
-#else
-        store.Save(settings);
-#endif
         saveStatus.Text = "設定の保存: 保存済み";
         settingsDialog?.UpdateFeedback(saveStatus.Text, error.Text);
     }

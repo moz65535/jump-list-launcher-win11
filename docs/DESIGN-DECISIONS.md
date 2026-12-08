@@ -29,7 +29,7 @@
 
 ## DEC-004 ビルド構成の最小化
 
-状態 **ACTIVE**
+状態 **SUPERSEDED**（DEC-014）。以下は当時の判断。
 
 - General を製品版兼 VM 実環境検証用とし、製品と同一のバイナリ・機能・起動経路を検証する。検証のためだけに製品の動作を変更しない。
 - UiReview は維持し、ShellChecks は General ベースへ集約する。Disabled は暫定維持とし、WPF は今回の整理対象外とする。
@@ -67,7 +67,7 @@
 - 発行失敗時は理由を通知し、登録データを保全する。既存の Shell 状態判定と復旧契約を維持する（DEC-005、DEC-006）。
 - 測定用アイテムは 1 カテゴリ 100 件固定とする。100 件は診断用のサンプル数であり、登録上限には使わない。全 100 件が表示された場合は下限値として扱う。
 - レジストリ設定値の入力範囲 1〜100 を維持する。
-- General と UiReview は計数と復旧の処理を共有する。Explorer の描画、既存ピンからの warm／cold 起動、実 Shell／レジストリと VM での測定・異常終了復旧は未検証。UiReview の画面操作はユーザー確認待ち。
+- 計数と復旧は Debug／Release で共通とする。実 Shell・Explorer での計数と復旧の確認には製品を使用する（DEC-014）。
 - 根拠は 2026-12-02 のユーザー決定、ShellInterop の SHELL-DD-001、および [preview.5 正式リリース](https://github.com/moz65535/ShellInterop.Core/releases/tag/jumplist/v0.2.0-preview.5) と引き継ぎ（SHELL-JL-COUNT-LIMIT-REMOVE01-RELEASE-DOC-CLOSE01）。
 
 ## DEC-008 General の MSI 配布と更新時の JumpList
@@ -124,6 +124,14 @@
 - OSS 向けの無料コード署名サービスを利用できる場合は、将来の署名付き配布を検討する。既存の署名対応は維持する。
 - 正式配布元は GitHub Releases とし、DEC-012 に従ってインストーラー EXE を提供する。正式候補の生成後に SHA-256 を確定し、公開時に添付ファイルと照合できるようにする。チェックサムはコード署名の代替ではない。
 - この判断は初回正式版の署名方針を定める。正式配布物の生成・照合と実際の公開承認は別工程とする。
+
+## DEC-014 Avalonia 製品構成を Debug／Release に統一
+
+状態 **ACTIVE**（2026-12-08、APP-30-BUILD-MODE-SIMPLIFY01 のユーザー決定）
+
+- Debug／Release とも従来の General の製品動作を提供する。AUMID、保存先、IPC、配備、DEC-005〜007 の復旧契約を維持する。WPF の比較資産は維持する。
+- 独自モード、UiReview の模擬経路、ShellChecks は **RETIRED**。本体の起動から検証用分岐を外し、重要な異常系は Avalonia 製品アセンブリを参照する独立テストに残す。
+- 実 GUI・実 Shell は Hyper-V 上の製品と WinApp CLI で確認する。構成統一とソース撤去を今回の対象とし、新しい製品バイナリの実 VM・実 Shell・正式 Setup 検証は後続とする。
 
 ## 根拠資料
 

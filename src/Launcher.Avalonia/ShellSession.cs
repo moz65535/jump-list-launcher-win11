@@ -1,16 +1,11 @@
 using ShellInterop.Core.JumpLists;
-#if LAUNCHER_GENERAL
 using ShellInterop.Core;
-#endif
 using System.Text.Json;
-#if LAUNCHER_GENERAL
 using DeleteConfirmation = Launcher.AvaloniaApp.GeneralDeleteConfirmation;
-#endif
 namespace Launcher.AvaloniaApp;
 internal sealed class ShellSession
 {
     private static readonly SemaphoreSlim OperationLock = new(1, 1);
-#if LAUNCHER_GENERAL
     private readonly GeneralShellState state;
     private readonly SettingsStore settings;
     private readonly Func<string?> readAppId;
@@ -35,7 +30,6 @@ internal sealed class ShellSession
         this.requireUser = requireUser;
         this.factory = factory;
     }
-#endif
 
     internal void CheckConditions(bool delete = false)
     {
@@ -46,14 +40,9 @@ internal sealed class ShellSession
 
     private void RequireConditions(bool preview, JumpListDefinition? definition, bool delete, bool confirmed, bool settingsValid)
     {
-#if LAUNCHER_GENERAL
         state.WithUserMutex(() => InspectGeneral(delete));
-#else
-        throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
-#endif
     }
 
-#if LAUNCHER_GENERAL
     internal DirectShellService CreateDirectService(string scope, Action<string>? log = null)
     {
         var directory = settings.DirectoryPath;
@@ -155,10 +144,8 @@ internal sealed class ShellSession
         return result;
     }
 
-#endif
 
 
-#if LAUNCHER_GENERAL
     private DirectShellReceipt PublishDirect(DirectShellPlan plan, Action<DirectShellPlan> recordCandidate,
         CancellationToken cancellation, string iconDirectory, Action requireContext, Action<string>? log)
     {
@@ -265,9 +252,7 @@ internal sealed class ShellSession
             (JumpListApplyStatus.UnknownState, JumpListFailurePhase.Unexpected) => !delete,
             _ => false
         };
-#endif
 
-#if LAUNCHER_GENERAL
     private async Task<(JumpListApplyResult, JumpListShutdownResult)> PublishGeneralAsync(
         JumpListDefinition? definition, bool delete, Action verifyTargets, Guid operationId, JumpListPlanner? planner,
         Action? completeUnsubmitted = null)
@@ -304,9 +289,7 @@ internal sealed class ShellSession
         }
     }
 
-#endif
 
-#if LAUNCHER_GENERAL
     private static bool LinksMatchExecutable(JumpListDefinition definition, string? executable)
     {
         var links = definition.Tasks
@@ -316,41 +299,27 @@ internal sealed class ShellSession
                 .Concat(category.TasksFallback?.Select(entry => entry?.Task).OfType<JumpTaskDefinition>() ?? [])));
         return links.All(link => string.Equals(link!.ApplicationPath, executable, StringComparison.OrdinalIgnoreCase));
     }
-#endif
 
 
     internal Task<JumpListApplyResult> ExecuteAsync(JumpListDefinition definition, bool settingsValid, string? revision = null, JumpListPlanner? planner = null) =>
         ExecuteCoreAsync(definition, delete: false, confirmed: false, settingsValid, revision, planner
-#if LAUNCHER_GENERAL
             , null
-#endif
         );
     internal Task<JumpListApplyResult> DeleteAsync(bool confirmed
-#if LAUNCHER_GENERAL
         , DeleteConfirmation? confirmation = null
-#endif
     ) => ExecuteCoreAsync(null, delete: true, confirmed, settingsValid: false, revision: null, planner: null
-#if LAUNCHER_GENERAL
         , confirmation
-#endif
     );
 
     private async Task<JumpListApplyResult> ExecuteCoreAsync(JumpListDefinition? definition, bool delete,
         bool confirmed, bool settingsValid, string? revision, JumpListPlanner? planner
-#if LAUNCHER_GENERAL
         , DeleteConfirmation? confirmation
-#endif
     )
     {
         if (!OperationLock.Wait(0)) throw new ShellRefusedException(ShellRefusal.ExistingOperationPending);
         try
         {
-#if LAUNCHER_GENERAL
             return await ExecuteGeneralOperationAsync(definition, delete, confirmed, settingsValid, revision, confirmation, planner);
-#else
-            RequireConditions(preview: false, definition, delete, confirmed, settingsValid);
-            throw new ShellRefusedException(ShellRefusal.OperationNotPermitted);
-#endif
         }
         finally { OperationLock.Release(); }
     }

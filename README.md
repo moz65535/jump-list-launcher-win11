@@ -1,6 +1,6 @@
 # JumpList Launcher for Windows 11
 
-JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右クリックメニュー（JumpList）から、登録したアプリやショートカットを起動するランチャーです。現行版は **Avalonia General** です。
+JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右クリックメニュー（JumpList）から、登録したアプリやショートカットを起動するランチャーです。現行版は **Avalonia** です。
 
 - 複数の JumpList を作成し、それぞれに起動項目とカテゴリを設定できます。
 - 選んだ JumpList をタスクバーに反映し、「前のJumpList」「次のJumpList」で切り替えられます。
@@ -22,7 +22,7 @@ JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右ク
 
 ## 開発
 
-.NET 10 SDK と PowerShell 7 を使用します。[開発ルール](AGENTS.md)、[設計判断](docs/DESIGN-DECISIONS.md)、[Avalonia のビルド案内](src/Launcher.Avalonia/README.md)を参照してください。旧 VM ゲートと独自 Setup による検証は、Avalonia の案内に開発履歴として残しています。
+.NET 10 SDK と PowerShell 7 を使用します。[開発ルール](AGENTS.md)、[設計判断](docs/DESIGN-DECISIONS.md)、[Avalonia のビルド案内](src/Launcher.Avalonia/README.md)を参照してください。Avalonia は Debug／Release でビルドし、実 GUI・実 Shell は VM 内の製品で検証します。旧 VM ゲートと独自 Setup による検証は、Avalonia の案内に開発履歴として残しています。
 
 ## ライセンス
 
@@ -37,7 +37,7 @@ JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右ク
 <details>
 <summary>旧 WPF PoC の構成と検証手順</summary>
 
-比較用に残している旧 WPF PoC の技術資料です。現行の開発・配布手順は上記の Avalonia General の案内を参照してください。
+比較用に残している旧 WPF PoC の技術資料です。現行の開発・配布手順は上記の Avalonia の案内を参照してください。
 
 Windows 11 x64 / .NET 10 WPF / C++20 Win32 のPoCです。M3-Aは2026-10-13に正式PASS。
 M3-BではIPC v2、単一インスタンス、ヘルパーからの未起動時復旧を追加しました。M3-Bの外部レビュー・手動確認は未完了です。

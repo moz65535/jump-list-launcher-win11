@@ -61,19 +61,6 @@ internal sealed partial class DirectShellService
         catch (Exception ex) when (IsStorageFailure(ex)) { return false; }
     }
 
-    internal DirectShellOutcome PrepareReviewPublication(DirectSettingsSnapshot editorSaved) => Execute(state =>
-    {
-        if (!simulated) return DirectShellOutcome.Rejected;
-        if (state.Journal is not null) return DirectShellOutcome.Unknown;
-
-        var current = store.Load();
-        if (current.Status != DirectSettingsStatus.Loaded ||
-            current.Snapshot is not { } saved || saved.Revision != editorSaved.Revision)
-            return DirectShellOutcome.Rejected;
-
-        return ApplyLocked(state, saved, saved.Settings.JumpLists[0].Id, recover: false, auto: false);
-    }, "review normal publication");
-
     internal DirectShellOutcome StartMeasurement(SlotMeasurementConditions conditions) => Execute(state =>
     {
         if (state.Measurement is not null || state.Journal is not null || !conditions.Registry.CanCompare ||

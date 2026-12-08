@@ -1,4 +1,3 @@
-#if LAUNCHER_GENERAL
 using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -139,4 +138,3 @@ internal sealed class GeneralShellState(string settingsPath)
             throw new ShellRefusedException(ShellRefusal.StateUnknown);
     }
 }
-#endif

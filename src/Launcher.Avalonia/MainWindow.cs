@@ -17,13 +17,9 @@ public sealed partial class MainWindow : Window
     private readonly AutoShellSync sync = null!;
     private readonly Action refreshShellControls;
     private bool canSave = true, refreshing;
-#if LAUNCHER_GENERAL
     private bool savePending;
-#endif
     private bool CanUseShellSettings => canSave
-#if LAUNCHER_GENERAL
         && !savePending
-#endif
         ;
     private SettingsDialog? settingsDialog;
     private readonly AppIpc ipc; private bool closed, closing;
@@ -76,9 +72,7 @@ public sealed partial class MainWindow : Window
             () => shell.FallbackReason == JumpListFallbackReason.PrivacyAccessDenied);
         ConnectItemDrop();
         openSettings.Click += async (_, _) => await ShowSettings();
-#if LAUNCHER_GENERAL
         retrySave.Click += (_, _) => Save();
-#endif
 
         void RefreshShellButtons()
         {
@@ -91,19 +85,13 @@ public sealed partial class MainWindow : Window
                 item.JumpListVisibility != JumpListItemVisibility.Visible;
             if (refreshItems) RefreshItems(items.Selection.SelectedItems.OfType<Item>().ToArray());
             updateShell.IsEnabled = enabled && CanUseShellSettings;
-#if LAUNCHER_GENERAL
             retrySave.IsVisible = savePending;
             retrySave.IsEnabled = canSave && idle && !closing;
-#endif
             if (settingsDialog is { } dialog)
             {
                 bool canDeleteShell = false;
                 bool canStartSync = false;
-#if LAUNCHER_GENERAL
                 canDeleteShell = enabled && sync.State == AutoShellSync.SyncState.Off;
-#else
-                canDeleteShell = enabled;
-#endif
                 canStartSync = updateShell.IsEnabled && sync.State is AutoShellSync.SyncState.Off or AutoShellSync.SyncState.Blocked;
                 var group = groups.SelectedItem as Group;
                 string? category = settings.DisplayMode == LauncherDisplayMode.CustomCategory
@@ -115,11 +103,7 @@ public sealed partial class MainWindow : Window
                     CanStartSync: canStartSync, CanStopSync: sync.State is AutoShellSync.SyncState.Starting or AutoShellSync.SyncState.On,
                     BuildMode: BuildModeStatus(), GateStatus: GateStatus(), SyncStatus: SyncStatus(),
                     EffectiveMode: "実効表示方式（最後の Shell 更新）: " + EffectiveDisplayText(),
-#if LAUNCHER_GENERAL
                     CategorySetName: settings.SelectedCategorySet?.Name ?? "なし"
-#else
-                    CategorySetName: null
-#endif
                     ));
             }
             if (!Program.ShellMode) ToolTip.SetTip(updateShell, "この起動構成では Shell 操作は無効です。");
@@ -141,9 +125,7 @@ public sealed partial class MainWindow : Window
             dialog.SaveThemeRequested += SaveTheme;
             dialog.DisplayModeRequested += ChangeDisplayMode;
             dialog.EditCategoryRequested += () => EditCategoryName(dialog);
-#if LAUNCHER_GENERAL
             dialog.EditCategorySetsRequested += () => EditCategorySets(dialog);
-#endif
             dialog.CopyCategoryRequested += () =>
             {
                 if (groups.SelectedItem is Group group) SetCategoryName(group, group.Name);
@@ -174,31 +156,20 @@ public sealed partial class MainWindow : Window
         async Task DeleteShell(Window owner)
         {
             if (shell.IsBusy || sync.Busy || deleting || closing) return;
-#if LAUNCHER_GENERAL
             if (sync.State != AutoShellSync.SyncState.Off) return;
             var confirmation = shell.PrepareDelete();
             RefreshShellButtons();
             if (confirmation is null) return;
             string target = ShellProfile.AppId + "\n" + confirmation.Executable;
-#else
-            bool eligible = shell.CheckDeleteConditions();
-            RefreshShellButtons();
-            if (!eligible) return;
-            string? target = ShellProfile.AppId;
-#endif
             bool confirmed = await EditDialog.Confirm(owner, "対象: " + target + "\n現在のカスタム JumpList を削除します。アプリ設定や登録アイテムは削除しません。再登録には改めて Shell 更新が必要です。続けますか？");
             if (!confirmed || closing || deleting) return;
-#if LAUNCHER_GENERAL
             if (sync.State != AutoShellSync.SyncState.Off || sync.Busy) return;
-#endif
             deleting = true; RefreshShellButtons();
             try
             {
                 await sync.StopAndWaitAsync();
                 await shell.DeleteAsync(true
-#if LAUNCHER_GENERAL
                     , confirmation
-#endif
                 );
             }
             finally
@@ -209,12 +180,8 @@ public sealed partial class MainWindow : Window
         }
         groups.SelectionChanged += (_, _) => { if (!refreshing) SelectionChanged(); };
         RefreshGroups(settings.Groups.FirstOrDefault(g => g.Id == settings.SelectedGroupId) ?? settings.Groups.OrderBy(g => g.Order).FirstOrDefault());
-#if LAUNCHER_GENERAL
         // Save the initial selection before a Shell update can read the settings snapshot.
         SelectionChanged(persist: canSave && store.Revision.Length == 0);
-#else
-        SelectionChanged(persist: false);
-#endif
         ipc = new AppIpc(Program.Pipe, action => Dispatcher.UIThread.Post(action), command =>
         {
             if (command.Verb == "run-item" && command.ItemId is Guid id) { ShowError(RunItemService.TryRun(id, store) ?? ""); }
@@ -228,13 +195,11 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             if (closing || deleting || (shell.IsBusy && !sync.Busy)) return;
             closing = true;
-#if LAUNCHER_GENERAL
             if (savePending && !await EditDialog.Confirm(this, "保存されていない変更があります。破棄して閉じますか？"))
             {
                 closing = false;
                 return;
             }
-#endif
             await sync.StopAndWaitAsync();
             await ipc.DisposeAsync();
             closed = true;
@@ -327,7 +292,6 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
-#if LAUNCHER_GENERAL
     private async Task EditCategorySets(Window owner)
     {
         if (settings.DisplayMode != LauncherDisplayMode.MultipleCategories || !CanEdit()) return;
@@ -338,7 +302,6 @@ public sealed partial class MainWindow : Window
         if (await dialog.ShowDialog<bool>(owner)) sync.SelectionChanged(groups.SelectedItem as Group);
         refreshShellControls();
     }
-#endif
 
     private async Task EditCategoryName(Window owner)
     {

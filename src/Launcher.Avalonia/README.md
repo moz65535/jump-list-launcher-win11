@@ -1,6 +1,6 @@
 # Launcher.Avalonia
 
-Avalonia と ShellChecks は、nuget.org で公開された `ShellInterop.Core` と `ShellInterop.JumpList` （それぞれ `0.2.0-preview.2` と `0.2.0-preview.5`）を PackageReference で参照します。ShellInterop の隣接ソースは不要で、
+Avalonia は、nuget.org で公開された `ShellInterop.Core` と `ShellInterop.JumpList` （それぞれ `0.2.0-preview.2` と `0.2.0-preview.5`）を PackageReference で参照します。ShellInterop の隣接ソースは不要で、
 通常の `dotnet restore` / `dotnet build` で取得・ビルドできます。
 廃止済み: `ShellInteropSourceRoot` の指定と、隣接する `windows-shell-core-public-candidate` の探索・ProjectReference。
 .NET 10 SDK を使い、各プロジェクトのディレクトリで `dotnet --version` が 10.0 系を返すことを確認します。
@@ -10,9 +10,9 @@ PowerShell スクリプトは PowerShell 7（`pwsh`）で実行します。
 
 ## 現行 APP-30 の設計方針
 
-[設計判断](../../docs/DESIGN-DECISIONS.md) に従い、製品と VM の実環境検証には同じ General を使用します。DevelopmentVm、GeneralShellTest、独自 Setup と専用 SetupChecks は APP-30-BUILD-MODE-CLEANUP01 で撤去しました。
+[設計判断](../../docs/DESIGN-DECISIONS.md) に従い、製品と VM の実環境検証には同じ製品機能と起動経路を使用します（DEC-014）。DevelopmentVm、GeneralShellTest、独自 Setup と専用 SetupChecks は APP-30-BUILD-MODE-CLEANUP01 で撤去しました。
 
-General の正式インストーラーには Inno Setup 7.1.1 を採用しました（DEC-009）。生成方法は [Inno Setup ビルド手順](../../installer/inno/README.md) を参照してください。結果不明時の通常編集・設定保存の設計方針は別工程で確認します（DEC-005）。
+General の正式インストーラーには Inno Setup 7.1.1 を採用しました（DEC-009）。生成方法は [Inno Setup ビルド手順](../../installer/inno/README.md) を参照してください。結果不明時の通常編集・保存と復旧情報の保全は DEC-005 に従います。
 
 ## General のインストール・更新・削除
 
@@ -38,22 +38,21 @@ General の正式インストーラーには Inno Setup 7.1.1 を採用しまし
 
 **キャンセル・削除失敗:** 確認までにキャンセルした場合は削除を始めず、チェック状態は次回に引き継ぎません。製品データの削除に失敗した場合は残存の可能性を通知し、通常の製品削除は可能な限り完了させます。残存警告の後に表示される標準の完了メッセージは、製品の標準管理資産の削除完了を示します。
 
-## ビルドモード（APP-14E-03）
+## ビルドと検証
 
-`dotnet build src/Launcher.Avalonia/Launcher.Avalonia.csproj -c Debug` は既定の `Disabled` ビルドです。実 Shell 操作は無効です。Debug／Release と次のモード指定は独立しています。
+リポジトリのルートから実行します。
 
-- `-p:LauncherShellMode=General` は一般配布向けです。Shell 操作は非昇格の対話セッションで、現在のユーザー・セッション、General の AUMID `Moz.JumpListLauncher.Avalonia.General`、保存済み設定を確認して実行します。削除は有効な成功履歴と明示確認が必要です。自動同期は毎起動 OFF です。Launcher 未起動時の JumpList `--next` / `--previous` は、そのプロセスが単発 Owner となり、ウィンドウを出さずにセット（複数カテゴリ）またはグループを移動・保存し、自動同期の設定に関係なく明示的に Shell 更新して終了します（失敗時は終了コード 1 と `run-item-errors.log`）。
-- `-p:LauncherShellMode=UiReview` は画面確認用です。発行・測定は Fake 経路を使い、General とプロファイル・mutex・IPC を分離します。
+~~~powershell
+dotnet build src/Launcher.Avalonia/Launcher.Avalonia.csproj -c Debug
+dotnet build src/Launcher.Avalonia/Launcher.Avalonia.csproj -c Release
+dotnet test tests/Launcher.Avalonia.Tests/Launcher.Avalonia.Tests.csproj -c Debug
+~~~
 
-アプリは EXE の配置場所や正式ショートカットの有無・属性を Shell 操作の許可条件に含めません。JumpList の項目には実行中の Launcher EXE を起動先として設定します。
+ビルド出力は各プロジェクトの bin／obj の下に構成別で生成されます。Debug と Release は同じ AUMID、保存先、IPC／Mutex を使います。起動を伴う検証は隔離した Hyper-V VM で、標準ユーザーの対話セッションと製品の通常起動経路を使います。GUI・実 Shell の操作には WinApp CLI を使用します。独立テストは一時データと Fake で発行失敗、設定・復旧情報の保全、測定の中止・再試行、IPC の重複・終了競合を確認します。
 
-General は旧 Setup の `owner.json` と `operation.lock` による所有確認を行わず、旧 `deployment.json` が残っていても Shell 操作を拒否しません。設定保存と Shell 操作にはユーザー単位の Mutex を使い、設定保存前に改訂を照合します。Shell 操作が未実行、または状態不変と確認できた失敗では、その操作の journal を終了して再試行できます。結果が不明な場合や Publisher の停止を確認できない場合は `shell/shell-operation.json` を保持し、Shell 変更と設定保存を停止します。GUI 起動と設定読み込みは可能です。設定保存が一時的な競合で保留された場合は編集内容を画面に保持し、「設定の保存を再試行」から保存できます。
+Shell 操作は非昇格の対話セッションで、現在のユーザー・セッションと製品の AUMID を確認して実行します。JumpList の項目には実行中の Launcher EXE が設定されます。保存は改訂照合と原子的保存を使用します。発行結果が不明な間は通常編集・保存を続けられます。発行 journal と最後に確定した実効構成を保全し、自動同期・前／次の発行・測定開始を抑止します。復旧にはユーザーが確認した明示反映を使用します（DEC-005、DEC-006）。
 
-削除には同じユーザーと AUMID での発行成功履歴 `shell/last-publication.json` と明示確認が必要です。旧 Setup の owner の履歴は参照しないため、この版で発行が成功してから削除できます。
-
-Avalonia の中間・最終出力は `obj/<モード>/` と `bin/<モード>/` に分かれます。ShellChecks は General を既定かつ唯一の対応モードとします。
-
-General では Launcher 自身のデバッグシンボル生成と、NuGet 依存からの PDB ファイルのコピーを引き続き抑止します。発行物に不要な PDB、自プロジェクトの不要なローカル絶対パス、認証情報・秘密情報、開発環境固有の設定、VM 承認情報、不要なログ・試験データ・検証専用資産が含まれていないことを確認します。旧 0.2.0-preview.1 向けの ShellInterop.Core / ShellInterop.JumpList の個別例外は廃止済みです。
+正式発行には Release／win-x64／Framework-dependent を使用します。[Inno Setup ビルド手順](../../installer/inno/README.md)を参照してください。Release では Launcher のデバッグシンボルと NuGet 依存の PDB コピーを抑止します。発行物に不要な PDB、開発環境固有のパス・設定・資格情報、検証専用資産が含まれていないことを確認します。
 
 正規の依存ライブラリや .NET AppHost に元から含まれる CodeView（RSDS）などのデバッグ参照情報は、正規の上流資産との対応と整合性を確認し、今回の開発環境の情報が混入せず、機密情報・個人情報等に懸念がない場合に限り許容します。参照先が絶対パスであることだけでは不合格としません。
 

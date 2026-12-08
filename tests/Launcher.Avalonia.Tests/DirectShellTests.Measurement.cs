@@ -1,87 +1,10 @@
 using Launcher.AvaloniaApp;
 using ShellInterop.Core.JumpLists;
 
-internal static partial class DirectShellChecks
+public sealed partial class DirectShellTests
 {
-    private static void CheckReviewFirstPublication(string root, string executable)
-    {
-        const string appId = "Moz.JumpListLauncher.Avalonia.Preview";
-        string scope = ShellProfile.DirectScope("JumpListLauncher.Avalonia.APP-30-SLOTS01-RESUME02", "fixture");
-        var path = Path.Combine(root, "review-first-publication");
-        var store = new DirectJumpListStore(Path.Combine(path, DirectJumpListStore.FileName));
-        var registry = new JumpListSlotChecks.FakeRegistry { SystemValue = SlotValue.Dword(20) };
-        var journal = new JumpListSlotJournalStore(Path.Combine(path, "slot-registry.json"), "fixture");
-        var slots = new JumpListSlotSettings(registry, journal);
-        var logs = new List<string>();
-        int publications = 0;
-        bool uncertainPublication = false;
-        var service = new DirectShellService(store, Path.Combine(path, "state.json"), appId, executable, scope,
-            (plan, record, _) =>
-            {
-                publications++;
-                record(plan);
-                return uncertainPublication ? new(DirectShellOutcome.Unknown) :
-                    new(DirectShellOutcome.Normal, DirectShellProjection.Describe(plan.Normal), BeginListSlots: 10);
-            }, action => action(), logs.Add);
-        var slotChange = slots.Prepare(SlotAction.Set, 15)!;
-        Require(slots.Execute(slotChange, true).Outcome == JumpListSlotSettings.Outcome.Confirmed,
-            "review slot setting applied");
-        var initial = store.Load().Snapshot!;
-        DirectShellOutcome Start() => slots.WithSettledJournal(values =>
-            service.StartMeasurement(new(values, "Fake OS", 1, 1920, 1080)));
-        Require(initial.Revision is null && service.ReadReplaySnapshot() is null &&
-            service.Apply(initial.Settings.JumpLists[0].Id) == DirectShellOutcome.Rejected &&
-            Start() == DirectShellOutcome.Rejected && publications == 0,
-            "old GUI callback rejects the uninitialized store even after the slot setting is applied");
-
-        var saved = initial;
-        DirectShellOutcome Prepare() => slots.PrepareReviewPublication(service, saved, () =>
-        {
-            saved = store.Save(initial.Settings, initial.Revision).Snapshot!;
-            return Task.FromResult<DirectSettingsSnapshot?>(saved);
-        }).GetAwaiter().GetResult();
-        Require(Prepare() == DirectShellOutcome.Normal && publications == 1 &&
-            service.ReadReplaySnapshot()?.Revision == saved.Revision, "shared GUI preparation commits first snapshot: " +
-            string.Join(" | ", logs));
-        Require(Start() == DirectShellOutcome.Normal && Prepare() == DirectShellOutcome.Busy &&
-            publications == 2, "active review measurement blocks normal publication");
-
-        var session = service.ReadMeasurement().Session!;
-        var dispatcher = new DirectCommandDispatcher(service, _ => throw new InvalidOperationException("item launch"), () => { });
-        DirectShellOutcome Click(string number) => dispatcher.Accept(Guid.NewGuid(),
-            service.MeasurementArguments(session.Id, number))!.GetAwaiter().GetResult();
-        Require(Click("3") == DirectShellOutcome.Skipped && service.ArmMeasurement(session.Id) == DirectShellOutcome.Skipped &&
-            Click("12") == DirectShellOutcome.Skipped &&
-            service.FinishMeasurement(session.Id, session.Conditions) == DirectShellOutcome.Normal &&
-            service.ReadMeasurement() is (null, { Count: 10, Exact: true }, _) &&
-            service.ReadReplaySnapshot()?.Revision == saved.Revision, "3 through 12 counted and initial configuration restored");
-
-        var confirmed = journal.Load()!;
-        using (journal.Acquire())
-            journal.Save(confirmed with { LastOperation = confirmed.LastOperation with { Status = SlotOperationStatus.Pending } });
-        Require(Prepare() == DirectShellOutcome.Rejected && Start() == DirectShellOutcome.Rejected &&
-            publications == 3 && journal.Load()?.LastOperation.Status == SlotOperationStatus.Pending,
-            "unresolved slot journal blocks both GUI operations without publication");
-        using (journal.Acquire()) journal.Save(confirmed);
-        var realBoundary = new DirectShellService(store, Path.Combine(path, "real-boundary.json"),
-            appId, executable, scope, (_, _, _) => throw new InvalidOperationException("real publisher reached"),
-            action => action(), simulated: false);
-        Require(slots.PrepareReviewPublication(realBoundary, saved, () => throw new InvalidOperationException("save repeated"))
-            .GetAwaiter().GetResult() == DirectShellOutcome.Rejected, "review operation cannot invoke a real publisher");
-
-        var resaved = store.Save(saved.Settings with { AutoShellSync = !saved.Settings.AutoShellSync }, saved.Revision).Snapshot!;
-        Require(Prepare() == DirectShellOutcome.Rejected && publications == 3, "stale editor revision is refused");
-        saved = resaved;
-        uncertainPublication = true;
-        Require(Prepare() == DirectShellOutcome.Unknown && Prepare() == DirectShellOutcome.Unknown &&
-            Start() == DirectShellOutcome.Rejected && publications == 4 && service.ReadStatus().RecoveryRequired,
-            "unresolved publication journal stays intact");
-        Console.WriteLine("PASS: review first-publication GUI action, confirmed snapshot, 3..12 count and recovery, journal and publisher guards");
-    }
-
     private static void CheckMeasurement(string root, string scope, string executable, string appId)
     {
-        CheckReviewFirstPublication(root, executable);
         var path = Path.Combine(root, "measurement");
         var statePath = Path.Combine(path, "state.json");
         var store = new DirectJumpListStore(Path.Combine(path, DirectJumpListStore.FileName));

@@ -1,6 +1,4 @@
-#if LAUNCHER_GENERAL
 using System.Security.Cryptography;
-#endif
 using System.Text.Json;
 using System.Text.Json.Serialization;
 namespace Launcher.AvaloniaApp;
@@ -262,7 +260,6 @@ internal sealed class SettingsStore(string path)
     internal string DirectoryPath => Path.GetDirectoryName(Path.GetFullPath(path))!;
 
     internal static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ShellProfile.SettingsDirectory, "settings.json");
-#if LAUNCHER_GENERAL
     private string? loadedRevision;
     internal string Revision => loadedRevision ?? "";
     internal Settings LoadForShell()
@@ -293,26 +290,17 @@ internal sealed class SettingsStore(string path)
         if (observed != revision)
             throw new IOException("設定が別のセッションで変更されました。アプリを開き直してください。");
     }
-#endif
     internal Settings LoadExisting()
     {
-#if LAUNCHER_GENERAL
         return ReadSnapshot().Settings;
-#else
-        if (!File.Exists(path)) throw new FileNotFoundException("保存済み設定が見つかりません。", path);
-        return Load();
-#endif
     }
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
-#if LAUNCHER_GENERAL
         AllowDuplicateProperties = false,
-#endif
     };
     internal Settings Load()
     {
-#if LAUNCHER_GENERAL
         try
         {
             var (settings, revision) = ReadSnapshot();
@@ -325,10 +313,6 @@ internal sealed class SettingsStore(string path)
             loadedRevision = null;
             return Initial();
         }
-#else
-        if (!File.Exists(path)) return Initial();
-        return Parse(File.ReadAllText(path));
-#endif
     }
     private static Settings Parse(string json)
     {
@@ -357,7 +341,6 @@ internal sealed class SettingsStore(string path)
             result.RemovedDestinationTrackingEnabled = true;
         return result;
     }
-#if LAUNCHER_GENERAL
     // Keep the caller's edits in memory when the interlock or a sharing conflict prevents saving.
     internal string? SaveOrDefer(Settings settings)
     {
@@ -373,11 +356,9 @@ internal sealed class SettingsStore(string path)
             return ex.Message;
         }
     }
-#endif
 
     internal void Save(Settings settings)
     {
-#if LAUNCHER_GENERAL
         var state = new GeneralShellState(path);
         try
         {
@@ -389,23 +370,16 @@ internal sealed class SettingsStore(string path)
             });
         }
         catch (ShellRefusedException ex) { throw new IOException(ex.Message, ex); }
-#else
-        SaveCore(settings);
-#endif
     }
 
     private void SaveCore(Settings settings)
     {
         string directory = Path.GetDirectoryName(path)!;
-#if LAUNCHER_GENERAL
         Directory.CreateDirectory(directory);
         string? observed;
         try { observed = ReadSnapshot().Revision; }
         catch (FileNotFoundException) { observed = null; }
         RequireRevision(observed ?? "", Revision);
-#else
-        Directory.CreateDirectory(directory);
-#endif
         string temp = Path.Combine(directory, ".settings-" + Guid.NewGuid().ToString("N") + ".tmp");
         bool created = false;
         try
@@ -416,39 +390,13 @@ internal sealed class SettingsStore(string path)
                 JsonSerializer.Serialize(stream, settings, Options);
                 stream.Flush(true);
             }
-#if LAUNCHER_GENERAL
             string revision = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(temp)));
             if (observed is not null) File.Replace(temp, path, null); else File.Move(temp, path);
             loadedRevision = revision;
-#elif LAUNCHER_GENERAL
-            if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
-#else
-            if (File.Exists(path)) ReplaceSavedSettings(temp); else File.Move(temp, path);
-#endif
         }
         finally { if (created && File.Exists(temp)) File.Delete(temp); }
     }
 
-#if !LAUNCHER_GENERAL
-    private void ReplaceSavedSettings(string temp)
-    {
-        const int sharingViolation = unchecked((int)0x80070020);
-        const int unableToRemoveReplaced = unchecked((int)0x80070497);
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                File.Replace(temp, path, null);
-                return;
-            }
-            // Both paths retain their names for these errors, so retry the same replacement.
-            catch (IOException ex) when (attempt < 2 && ex.HResult is sharingViolation or unableToRemoveReplaced)
-            {
-                Thread.Sleep(40 * (attempt + 1));
-            }
-        }
-    }
-#endif
 
     private static Settings Initial() => new() { Groups = [
         new("Group A") { Order = 0, Items = [new() { Name = "Notepad", Target = "notepad.exe" }] },

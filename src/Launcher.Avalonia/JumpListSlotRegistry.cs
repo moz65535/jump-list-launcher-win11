@@ -1,5 +1,4 @@
 
-#if LAUNCHER_GENERAL
 using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -89,50 +88,3 @@ internal sealed class WindowsJumpListSlotRegistry : IJumpListSlotRegistry
     private static extern int RegQueryValueEx(SafeRegistryHandle key, string valueName, IntPtr reserved,
         out uint type, [Out] byte[] data, ref uint length);
 }
-#elif LAUNCHER_UI_REVIEW
-using System.Buffers.Binary;
-
-namespace Launcher.AvaloniaApp;
-
-internal sealed class ReviewJumpListSlotRegistry(string path) : IJumpListSlotRegistry
-{
-    // Scenario changes affect only the simulated system value or the simulated read path.
-    internal int Scenario { get; set; }
-
-    public SlotValue ReadUser()
-    {
-        if (Scenario == 3) return SlotValue.Failed("模擬の読み取りエラー");
-        try
-        {
-            AtomicLauncherFile.RejectReparsePoint(Path.GetDirectoryName(path)!);
-            AtomicLauncherFile.RejectReparsePoint(path);
-            byte[] data = File.ReadAllBytes(path);
-            if (data.Length != sizeof(uint)) throw new IOException("模擬のユーザー設定を読み取れません。");
-            return SlotValue.Dword(BinaryPrimitives.ReadUInt32LittleEndian(data));
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        { return SlotValue.Missing; }
-    }
-
-    public SlotValue ReadSystem() => Scenario switch
-    {
-        1 => SlotValue.Missing,
-        2 => new(SlotValueState.Unsupported, Type: 1, Detail: "fixture"),
-        4 => SlotValue.Dword(uint.MaxValue),
-        _ => SlotValue.Dword(20)
-    };
-
-    public void WriteUser(SlotValue value)
-    {
-        AtomicLauncherFile.RejectReparsePoint(path);
-        if (value == SlotValue.Missing)
-        {
-            File.Delete(path);
-            return;
-        }
-        var data = new byte[sizeof(uint)];
-        BinaryPrimitives.WriteUInt32LittleEndian(data, value.Number!.Value);
-        AtomicLauncherFile.Commit(path, data, File.Exists(path));
-    }
-}
-#endif

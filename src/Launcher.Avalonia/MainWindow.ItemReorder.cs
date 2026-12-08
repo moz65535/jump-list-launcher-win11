@@ -1,4 +1,3 @@
-#if LAUNCHER_GENERAL
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
@@ -166,4 +165,3 @@ public sealed partial class MainWindow
         itemReorderLine.IsVisible = false;
     }
 }
-#endif

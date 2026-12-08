@@ -54,7 +54,7 @@ public static class LauncherShortcut
     {
         return new PropertyKey { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
     }
-#if LAUNCHER_GENERAL || LAUNCHER_UI_REVIEW
+    #nullable enable annotations
     private static string? ReadAppId(IPropertyStore store, out int hr)
     {
         PropertyKey key = AppIdKey();
@@ -110,8 +110,7 @@ public static class LauncherShortcut
         }
         finally { Marshal.FinalReleaseComObject(link); }
     }
-#endif
-#if !LAUNCHER_GENERAL
+    #nullable restore annotations
     public static void Create(string executable, string shortcut, string appId)
     {
         if (!File.Exists(executable)) throw new FileNotFoundException("Build Launcher first.", executable);
@@ -162,5 +161,4 @@ public static class LauncherShortcut
         }
         finally { Marshal.FinalReleaseComObject(link); }
     }
-#endif
 }

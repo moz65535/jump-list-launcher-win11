@@ -1,14 +1,15 @@
-<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="DefineConstants">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(LauncherShellMode)' == 'General'">
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
     <CopyDebugSymbolFilesFromPackages>false</CopyDebugSymbolFilesFromPackages>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Launcher.Avalonia.Tests" />
     <AvaloniaResource Include="..\..\assets\branding\final\icon-stable-128.png"
                       Link="Assets/ProductIcon.png" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
@@ -17,22 +18,15 @@
     <PackageReference Include="ShellInterop.JumpList" Version="0.2.0-preview.5" />
     <Compile Include="..\Launcher\ShellLinkReader.cs" Link="ShellLinkReader.cs" />
     <Using Include="System.Diagnostics.ProcessWindowStyle" Alias="LaunchWindowState" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' != 'Disabled'">
     <Compile Include="..\..\scripts\LauncherShortcut.cs" Link="Deployment\LauncherShortcut.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' != 'General'">
-    <Compile Remove="GeneralShellSetup.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(LauncherShellMode)' == 'General' Or '$(LauncherShellMode)' == 'UiReview'">
     <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.txt"
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\..\licenses\**\*"
           Link="licenses\%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="ExcludeGeneralDebugSymbols" AfterTargets="ResolvePackageAssets"
-          Condition="'$(LauncherShellMode)' == 'General'">
+  <Target Name="ExcludeReleaseDebugSymbols" AfterTargets="ResolvePackageAssets"
+          Condition="'$(Configuration)' == 'Release'">
     <ItemGroup>
       <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(Extension)' == '.pdb'" />
       <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Extension)' == '.pdb'" />

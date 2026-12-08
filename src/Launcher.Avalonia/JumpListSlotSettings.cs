@@ -54,18 +54,6 @@ internal sealed class JumpListSlotSettings(IJumpListSlotRegistry registry, JumpL
     internal static bool IsInRange(uint number) => number is >= Minimum and <= Maximum;
     internal Func<bool>? MeasurementActive { get; set; }
 
-    internal async Task<DirectShellOutcome> PrepareReviewPublication(DirectShellService shell,
-        DirectSettingsSnapshot saved, Func<Task<DirectSettingsSnapshot?>> saveInitial)
-    {
-        if (saved.Revision is null)
-        {
-            var initialized = await saveInitial();
-            if (initialized is null) return DirectShellOutcome.Rejected;
-            saved = initialized;
-        }
-        return await Task.Run(() => WithSettledJournal(_ => shell.PrepareReviewPublication(saved)));
-    }
-
     internal DirectShellOutcome WithSettledJournal(Func<SlotRegistrySnapshot, DirectShellOutcome> action)
     {
         try

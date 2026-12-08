@@ -2,24 +2,12 @@ namespace Launcher.AvaloniaApp;
 
 internal static class ShellProfile
 {
-#if LAUNCHER_GENERAL && LAUNCHER_SHELL_DISABLED
-#error Conflicting Launcher Shell build modes.
-#endif
 
-#if LAUNCHER_GENERAL
     internal const string AppId = "Moz.JumpListLauncher.Avalonia.General";
     internal const string IpcPrefix = AppId;
     internal const string ShortcutName = "JumpList Launcher Avalonia.lnk";
     internal const string SettingsDirectory = "JumpListLauncher.Avalonia.General";
     internal static string ModeName => "General Distribution";
-#elif LAUNCHER_SHELL_DISABLED
-    internal const string? AppId = null;
-    internal const string IpcPrefix = "Moz.JumpListLauncher.Avalonia.Preview";
-    internal const string SettingsDirectory = "JumpListLauncher.Avalonia.Dev";
-    internal static string ModeName => "通常ビルド（Shell操作無効）";
-#else
-#error Missing Launcher Shell build mode.
-#endif
 
     internal static string DirectScope(string profile, string sid)
     {

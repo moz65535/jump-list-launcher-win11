@@ -25,9 +25,7 @@ internal sealed partial class JumpListSlotDialog : Window
     private readonly Button undo = new() { Content = "直前の変更を元に戻す" };
     private SlotRegistryView? displayed;
 
-    internal JumpListSlotDialog(JumpListSlotSettings settings, bool review, Action<int>? selectScenario,
-        DirectShellService? shell = null, Func<string, Task<DirectShellOutcome>?>? simulate = null,
-        Func<Task<DirectShellOutcome>>? prepareFake = null)
+    internal JumpListSlotDialog(JumpListSlotSettings settings, DirectShellService shell)
     {
         this.settings = settings;
         Title = "JumpList表示件数";
@@ -37,27 +35,8 @@ internal sealed partial class JumpListSlotDialog : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         var rows = new StackPanel { Margin = new Thickness(18, 14), Spacing = 10 };
-        if (review)
-            rows.Children.Add(Line("UiReview の模擬値と模擬動作です。"));
 
-        var details = new StackPanel { Spacing = 8, Children = { diagnostics, operationDetail } };
-        if (shell is not null) details.Children.Add(measurementDetails);
-        if (selectScenario is not null)
-        {
-            selectScenario(0);
-            var scenarios = new ComboBox
-            {
-                ItemsSource = new[] { "HKLM 20", "HKLM 未設定", "HKLM 非対応型", "HKCU 読み取り失敗", "HKLM 範囲外" },
-                SelectedIndex = 0
-            };
-            AutomationProperties.SetName(scenarios, "模擬条件");
-            scenarios.SelectionChanged += (_, _) =>
-            {
-                selectScenario(scenarios.SelectedIndex);
-                Reload();
-            };
-            details.Children.Add(scenarios);
-        }
+        var details = new StackPanel { Spacing = 8, Children = { diagnostics, operationDetail, measurementDetails } };
 
         AutomationProperties.SetName(input, "設定値（1～100）");
         var refresh = new Button { Content = "再読み込み" };
@@ -72,7 +51,7 @@ internal sealed partial class JumpListSlotDialog : Window
 
         foreach (var control in new Control[]
         {
-            Heading("実測表示件数"), MeasurementControls(shell, simulate, prepareFake),
+            Heading("実測表示件数"), MeasurementControls(shell),
             Heading("表示件数の設定"), current, follow, specify, Buttons(input),
             Line("「Windowsの設定に従う」を選ぶと、このユーザーの個別設定を解除します。コンピューター全体に設定があれば、引き続き適用されることがあります。"),
             Line(Impact), status, feedback, Buttons(apply), Buttons(undo),

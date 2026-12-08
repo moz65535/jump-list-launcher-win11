@@ -13,10 +13,7 @@ internal sealed partial class DirectEditorWindow : Window
     private readonly DirectShellService shell;
     private readonly string appId;
     private readonly string scope;
-    private readonly bool review;
-    private readonly JumpListSlotSettings? slotSettings;
-    private readonly Action<int>? selectSlotScenario;
-    private readonly Func<string, Task<DirectShellOutcome>?>? simulateMeasurement;
+    private readonly JumpListSlotSettings slotSettings;
     private readonly Button measurementRecovery;
     private bool measurementActive;
     private readonly TreeView tree = new();
@@ -45,18 +42,14 @@ internal sealed partial class DirectEditorWindow : Window
     private ListBox? itemList;
 
     internal DirectEditorWindow(DirectJumpListStore store, DirectShellService shell,
-        string appId, string scope, bool review, JumpListSlotSettings? slotSettings, Action<int>? selectSlotScenario,
-        Func<string, Task<DirectShellOutcome>?>? simulateMeasurement = null)
+        string appId, string scope, JumpListSlotSettings slotSettings)
     {
         this.store = store;
         this.shell = shell;
         this.appId = appId;
         this.scope = scope;
-        this.review = review;
         this.slotSettings = slotSettings;
-        this.selectSlotScenario = selectSlotScenario;
-        this.simulateMeasurement = simulateMeasurement;
-        Title = review ? "JumpList Launcher — UI確認" : "JumpList Launcher";
+        Title = "JumpList Launcher";
         Width = 1160;
         Height = 720;
         MinWidth = 640;
@@ -141,8 +134,7 @@ internal sealed partial class DirectEditorWindow : Window
             foreach (var button in toolbar.Children.OfType<Button>().Where(button => button != measurementRecovery))
                 button.IsEnabled = false;
         }
-        else Message(review ? "隔離確認用。実Shellへの発行と項目起動は無効です。" :
-            loaded.Status == DirectSettingsStatus.Missing ? "初回構成です。保存してから明示反映できます。" :
+        else Message(loaded.Status == DirectSettingsStatus.Missing ? "初回構成です。保存してから明示反映できます。" :
             "旧リンクが残っている場合は、使用するJumpListを選んで明示反映してください。");
     }
 
@@ -151,7 +143,7 @@ internal sealed partial class DirectEditorWindow : Window
     private OwnedJumpList Current => draft.JumpLists.First(list => list.Id == selection.ListId);
     private OwnedCategory? Category => Current.Categories.FirstOrDefault(category => category.Id == selection.CategoryId);
     private ImmutableArray<OwnedEntry> Entries => selection.Tasks ? Current.Tasks.Items : Category?.Items ?? [];
-    private bool CanPublish => !review && !stateUnreadable && Program.ShellMode;
+    private bool CanPublish => !stateUnreadable && Program.ShellMode;
 
     private void AddPane(Control control, int column)
     {
@@ -196,7 +188,7 @@ internal sealed partial class DirectEditorWindow : Window
         try
         {
             measurementActive = shell.ReadMeasurement().Session is not null;
-            measurementRecovery.IsVisible = measurementActive && slotSettings is not null;
+            measurementRecovery.IsVisible = measurementActive;
             if (loadFailed) return;
             var current = shell.ReadStatus();
             stateUnreadable = false;
@@ -329,7 +321,7 @@ internal sealed partial class DirectEditorWindow : Window
             buttons.Children[2].IsEnabled = selected;
             up.IsEnabled = items.SelectedIndex > 0;
             down.IsEnabled = selected && items.SelectedIndex + 1 < items.Items.Count;
-            buttons.Children[3].IsEnabled = !review && selected && Entries[items.SelectedIndex] is OwnedLink;
+            buttons.Children[3].IsEnabled = selected && Entries[items.SelectedIndex] is OwnedLink;
         };
         for (int i = 1; i < 4; i++) buttons.Children[i].IsEnabled = false;
         items.SelectedItem = items.Items.OfType<ListBoxItem>().FirstOrDefault(row => (Guid?)row.Tag == selectedEntry);
@@ -558,7 +550,7 @@ internal sealed partial class DirectEditorWindow : Window
 
     private Task Launch(int index)
     {
-        if (!review && index >= 0 && Entries[index] is OwnedLink link)
+        if (index >= 0 && Entries[index] is OwnedLink link)
         {
             DirectLaunchFeedback.TryStart(DirectLaunch.From(link).ToItem(link.Id), item =>
             {
@@ -786,14 +778,7 @@ internal sealed partial class DirectEditorWindow : Window
 
     private async Task OpenSlotSettings(Window owner)
     {
-        if (slotSettings is not { } slots) return;
-        var counts = new JumpListSlotDialog(slots, review, selectSlotScenario,
-#if LAUNCHER_UI_REVIEW || LAUNCHER_GENERAL
-            shell, review ? simulateMeasurement : null,
-            review ? PrepareReviewPublication : null);
-#else
-            null, null);
-#endif
+        var counts = new JumpListSlotDialog(slotSettings, shell);
         SettingsDialog.FitToScreen(counts, owner);
         await counts.ShowDialog(owner);
         RefreshPublication();
@@ -805,8 +790,4 @@ internal sealed partial class DirectEditorWindow : Window
         }
     }
 
-    private Task<DirectShellOutcome> PrepareReviewPublication() =>
-        slotSettings!.PrepareReviewPublication(shell, saved, async () =>
-            // Applying a simulated slot value does not create the editor's first configuration.
-            !loadFailed && !Dirty && await Save(synchronize: false) ? saved : null);
 }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Threading;
 
@@ -21,19 +20,14 @@ internal sealed partial class JumpListSlotDialog
     {
         Content = "連番が連続し、スクロールせず、同じ表示条件で確認した"
     };
-    private readonly NumericUpDown fakeNumber = new() { Minimum = 1, Maximum = 100, Value = 1, Width = 90 };
-    private readonly Button fakeClick = new() { Content = "測定項目のクリックを模擬" };
-    private readonly Button fakePrepare = new() { Content = "模擬の通常構成を反映" };
     private SlotMeasurementSession? measurementSession;
     private Guid? confirmedSession;
 
     internal string? MeasurementCompletionNotice { get; private set; }
 
-    private Control MeasurementControls(DirectShellService? service, Func<string, Task<DirectShellOutcome>?>? simulate,
-        Func<Task<DirectShellOutcome>>? prepareFakeAction)
+    private Control MeasurementControls(DirectShellService service)
     {
         measurementShell = service;
-        if (service is null) return measurementText;
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(measurementText);
         panel.Children.Add(measurementInstructions);
@@ -65,21 +59,6 @@ internal sealed partial class JumpListSlotDialog
                 await FinishMeasurement(service, session, null);
         };
         confirmConditions.IsCheckedChanged += (_, _) => RefreshMeasurement();
-        if (simulate is not null && prepareFakeAction is not null)
-        {
-            fakePrepare.Click += async (_, _) => await RunMeasurement(prepareFakeAction, preparing: true);
-            fakeClick.Click += async (_, _) =>
-            {
-                if (measurementSession is { } session && fakeNumber.Value is decimal value)
-                    await RunMeasurement(() => simulate(service.MeasurementArguments(session.Id,
-                        ((int)value).ToString(CultureInfo.InvariantCulture))) ??
-                        Task.FromResult(DirectShellOutcome.Rejected));
-            };
-            panel.Children.Add(Buttons(fakePrepare));
-            var fakeRow = Buttons(fakeClick);
-            fakeRow.Children.Insert(0, fakeNumber);
-            panel.Children.Add(fakeRow);
-        }
 
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         timer.Tick += (_, _) => RefreshMeasurement();
@@ -124,7 +103,7 @@ internal sealed partial class JumpListSlotDialog
         return "復旧の完了を確認できません。測定状態を確認してください。";
     }
 
-    private async Task RunMeasurement(Func<Task<DirectShellOutcome>> run, bool preparing = false,
+    private async Task RunMeasurement(Func<Task<DirectShellOutcome>> run,
         Func<DirectShellOutcome, string>? completion = null)
     {
         if (measurementBusy) return;
@@ -138,13 +117,7 @@ internal sealed partial class JumpListSlotDialog
                 MeasurementCompletionNotice = completion(result);
             measurementFeedback.Text = (completion is not null ? MeasurementCompletionNotice : null) ?? (result switch
             {
-                DirectShellOutcome.Normal when preparing => "模擬の通常構成を反映しました。測定を開始できます。",
                 DirectShellOutcome.Normal or DirectShellOutcome.Alternative or DirectShellOutcome.Skipped => "",
-                DirectShellOutcome.Rejected when preparing => settings.Read() is { Uncertain: true } or { JournalError: not null }
-                    ? "表示件数の前回操作を確認できません。詳細情報で記録を確認してください。"
-                    : "保存済みの構成を反映できません。画面を閉じ、メイン画面で構成を確認して保存してください。",
-                DirectShellOutcome.Unknown when preparing => "前回の模擬発行が未確定です。診断で発行状態を確認してください。",
-                DirectShellOutcome.Unchanged when preparing => "模擬反映は完了しませんでした。再度反映してください。",
                 DirectShellOutcome.Unchanged => "測定を開始できませんでした。",
                 DirectShellOutcome.Rejected => "操作できません。確定済みの構成と現在の測定状態を確認してください。",
                 DirectShellOutcome.Busy when measurementSession is not null => "測定中です。測定を終了するか、構成を復旧してください。",
@@ -176,7 +149,6 @@ internal sealed partial class JumpListSlotDialog
             bool owned = session is not null && service.OwnsMeasurement(session);
             bool ready = owned && session!.Ready;
             beginMeasurement.IsEnabled = !measurementBlocksSettings && service.ReadReplaySnapshot() is not null;
-            fakePrepare.IsEnabled = !measurementBlocksSettings;
             beginMeasurement.IsVisible = session is null;
             armLast.IsVisible = ready && session is { First: not null, LastArmed: false };
             armLast.IsEnabled = !measurementBusy;
@@ -184,17 +156,13 @@ internal sealed partial class JumpListSlotDialog
             restoreMeasurement.IsEnabled = !measurementBusy;
             confirmConditions.IsVisible = finishMeasurement.IsVisible = ready && session?.Last is not null;
             finishMeasurement.IsEnabled = !measurementBusy && confirmConditions.IsChecked == true;
-            fakeNumber.IsEnabled = fakeClick.IsEnabled = !measurementBusy && ready &&
-                (session!.First is null || session is { LastArmed: true, Last: null });
             var conditions = result is null ? null : CaptureConditions();
             measurementText.Text = result is null ? "未測定" :
                 $"前回の実測 {result.Count}件{(result.LowerBound ? "以上" : "")}" +
                 (result.Conditions == conditions ? "" : "（現在と測定条件が異なります）");
             measurementInstructions.Text = session switch
             {
-                null => recovery ?? (beginMeasurement.IsEnabled ? "" : fakePrepare.Parent is not null
-                    ? "測定の前に「模擬の通常構成を反映」を押してください。"
-                    : "測定には反映済みの構成が必要です。"),
+                null => recovery ?? (beginMeasurement.IsEnabled ? "" : "測定には反映済みの構成が必要です。"),
                 _ when !ready => "測定が中断されています。復旧操作を行ってください。",
                 { First: null } => "既存のピンからJumpListを開き、最初に表示された測定項目を選んでください。測定中はピン留めや項目の削除を避けてください。",
                 { LastArmed: false } => $"先頭は {session.First} 番です。末尾を選ぶ準備ができたらボタンを押してください。",
@@ -212,8 +180,7 @@ internal sealed partial class JumpListSlotDialog
         {
             measurementBlocksSettings = true;
             beginMeasurement.IsEnabled = false;
-            fakePrepare.IsEnabled = false;
-            armLast.IsEnabled = finishMeasurement.IsEnabled = restoreMeasurement.IsEnabled = fakeClick.IsEnabled = false;
+            armLast.IsEnabled = finishMeasurement.IsEnabled = restoreMeasurement.IsEnabled = false;
             measurementInstructions.Text = "測定状態を読み取れません。";
         }
         if (previousBlocked != measurementBlocksSettings && displayed is { } view)

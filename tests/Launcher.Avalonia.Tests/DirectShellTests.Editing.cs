@@ -1,6 +1,6 @@
 using Launcher.AvaloniaApp;
 
-internal static partial class DirectShellChecks
+public sealed partial class DirectShellTests
 {
     private static void CheckEditing(string root, string scope, string executable, string appId)
     {

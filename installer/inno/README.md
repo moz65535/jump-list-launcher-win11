@@ -4,6 +4,14 @@
 
 この EXE が一般ユーザー向けの唯一の正式配布物です（[DEC-012](../../docs/DESIGN-DECISIONS.md#dec-012-general-の正式配布経路をインストーラーに統一)）。ビルド済み ZIP は開発・内部検証用です。
 
+## 発行
+
+リポジトリのルートから、隔離した作業領域の payload へ発行します。
+
+~~~powershell
+dotnet publish src/Launcher.Avalonia/Launcher.Avalonia.csproj -c Release -r win-x64 --self-contained false -o <作業領域のpayload絶対パス>
+~~~
+
 ## 作業領域
 
 リポジトリ外に空の作業領域を用意し、次の構成にします。`payload` には発行ディレクトリの中身を階層ごとコピーします。既存の発行物を使う場合は由来とチェックサムを確認します。

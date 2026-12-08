@@ -1,8 +1,6 @@
 using ShellInterop.Core.JumpLists;
 using System.Text.Json;
-#if LAUNCHER_GENERAL
 using DeleteConfirmation = Launcher.AvaloniaApp.GeneralDeleteConfirmation;
-#endif
 namespace Launcher.AvaloniaApp;
 
 internal sealed class ShellUpdates
@@ -32,9 +30,6 @@ internal sealed class ShellUpdates
     internal bool MultipleCategoriesEmpty { get; private set; }
     internal bool IsBusy => busy;
     private bool busy;
-#if !LAUNCHER_GENERAL
-    private bool blocked;
-#endif
     internal enum GateResult { Unchecked, Pass, Blocked }
     internal GateResult GateState { get; private set; } = GateResult.Unchecked;
     internal string? LastCheckDetail { get; private set; }
@@ -47,9 +42,6 @@ internal sealed class ShellUpdates
     private bool CheckConditions(Action<ShellSession> check)
     {
         if (busy) return false;
-#if !LAUNCHER_GENERAL
-        if (blocked) return false;
-#endif
 
         try
         {
@@ -66,7 +58,6 @@ internal sealed class ShellUpdates
             return false;
         }
     }
-#if LAUNCHER_GENERAL
     internal DeleteConfirmation? PrepareDelete()
     {
         DeleteConfirmation? confirmation = null;
@@ -74,7 +65,6 @@ internal sealed class ShellUpdates
             ReportRefusal("削除");
         return confirmation;
     }
-#endif
     internal Task<bool> UpdateAsync(Group? group) => UpdateCoreAsync(group, null);
 
     // Explicit operation for an excluded item in the current group.
@@ -170,7 +160,6 @@ internal sealed class ShellUpdates
     {
         RequireUsableSettings();
         var group = requestedGroup;
-#if LAUNCHER_GENERAL
         var saved = store.LoadForShell();
         if (saved.DisplayMode != settings.DisplayMode ||
             (saved.DisplayMode == LauncherDisplayMode.MultipleCategories && saved.SelectedCategorySet?.Id != settings.SelectedCategorySet?.Id))
@@ -181,20 +170,6 @@ internal sealed class ShellUpdates
             ?? throw new InvalidDataException("選択したグループが保存済み設定にありません。");
         if (restoring is Guid id && !group!.Items.Any(i => i.Id == id && i.JumpListVisibility == JumpListItemVisibility.RestorePending))
             throw new InvalidOperationException("再表示の準備状態が保存されていません。");
-#else
-        Settings? saved = null;
-        if (settings.RemovedDestinationTrackingEnabled)
-        {
-            // Only persisted visibility can authorize CommitList to consume a removal.
-            saved = store.LoadExisting();
-            if (!saved.RemovedDestinationTrackingEnabled || saved.DisplayMode != settings.DisplayMode)
-                throw new InvalidOperationException("表示方式と削除追跡の設定を先に保存してください。");
-            group = requestedGroup is null ? null : saved.Groups.SingleOrDefault(g => g.Id == requestedGroup.Id)
-                ?? throw new InvalidOperationException("選択したグループが保存済み設定にありません。");
-            if (restoring is Guid id && !group!.Items.Any(i => i.Id == id && i.JumpListVisibility == JumpListItemVisibility.RestorePending))
-                throw new InvalidOperationException("再表示の準備状態が保存されていません。");
-        }
-#endif
 
         var plan = BuildPlan(group, Environment.ProcessPath!, saved, restoring);
         var errors = JumpListValidator.Validate(plan.Definition);
@@ -209,11 +184,7 @@ internal sealed class ShellUpdates
             };
             throw new InvalidDataException(message);
         }
-#if LAUNCHER_GENERAL
         return plan with { Revision = store.Revision };
-#else
-        return plan;
-#endif
     }
 
     private JumpListDefinition? lastPublishedDefinition;
@@ -222,11 +193,7 @@ internal sealed class ShellUpdates
     {
         LastApplyResult = null;
         CategoryDeferredForSeparators = false;
-#if LAUNCHER_GENERAL
         string? iconCache = Path.Combine(store.DirectoryPath, "IconCache");
-#else
-        string? iconCache = null;
-#endif
         var definition = plan.IconTargets.Count == 0 ? plan.Definition
             : await Task.Run(() => WithItemIcons(plan.Definition, plan.IconTargets, iconCache));
         JumpListDefinition? published = null;
@@ -279,9 +246,7 @@ internal sealed class ShellUpdates
     }
 
     internal async Task<bool> DeleteAsync(bool confirmed
-#if LAUNCHER_GENERAL
         , DeleteConfirmation? confirmation = null
-#endif
     )
     {
         if (!confirmed) return false;
@@ -290,9 +255,7 @@ internal sealed class ShellUpdates
         try
         {
             var result = await sessionFactory().DeleteAsync(confirmed
-#if LAUNCHER_GENERAL
                 , confirmation
-#endif
             );
             if (result.Succeeded && result.ShellState == JumpListShellState.Applied)
             {
@@ -321,9 +284,6 @@ internal sealed class ShellUpdates
 
     private void BlockOperations(string reason)
     {
-#if !LAUNCHER_GENERAL
-        blocked = true;
-#endif
         GateState = GateResult.Blocked;
         LastCheckDetail = reason;
     }

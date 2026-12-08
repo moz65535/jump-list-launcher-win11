@@ -10,30 +10,19 @@ using System.Security.Principal;
 namespace Launcher.AvaloniaApp;
 internal static class Program
 {
-#if LAUNCHER_UI_REVIEW
-    private const string SlotReviewId = "APP-30-PROCESS-LIFECYCLE-FIX01";
-#endif
     internal const string IpcName = ShellProfile.IpcPrefix + ".IPC";
     internal static string Pipe => PipeName(WindowsIdentity.GetCurrent().User!.Value, Process.GetCurrentProcess().SessionId);
     private static string PipeName(string sid, int session) => IpcName + "." + sid + "." + session;
-#if LAUNCHER_GENERAL
     internal static bool IdentityOk { get; private set; }
-#endif
-#if LAUNCHER_GENERAL
     internal static bool ShellMode => GeneralShellSetup.IsGeneralUser();
-#else
-    internal static bool ShellMode => false;
-#endif
     private static void InitializeShellIdentity()
     {
-#if LAUNCHER_GENERAL
         try
         {
             int hr = ProcessAppIdentity.Set(ShellProfile.AppId, id => id == ShellProfile.AppId);
             IdentityOk = hr >= 0 && ProcessAppIdentity.TryGet() == ShellProfile.AppId;
         }
         catch (Exception) { IdentityOk = false; }
-#endif
     }
 
     [STAThread] public static void Main(string[] args)
@@ -43,21 +32,11 @@ internal static class Program
         string sid = identity.User!.Value;
         using var process = Process.GetCurrentProcess();
         int session = process.SessionId;
-#if LAUNCHER_UI_REVIEW
-        const bool review = true;
-        string profile = "JumpListLauncher.Avalonia." + SlotReviewId;
-        if (args is not ([] or ["--ui-review"] or ["--activate"])) { Environment.ExitCode = 2; return; }
-#else
-        const bool review = false;
         string profile = ShellProfile.SettingsDirectory;
-#endif
         string scope = ShellProfile.DirectScope(profile, sid);
         string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), profile);
         string pipe = PipeName(sid, session);
-#if LAUNCHER_UI_REVIEW
-        pipe += "." + SlotReviewId;
-#endif
-        string command = args.Length == 0 || review ? "--activate" : string.Join(' ', args);
+        string command = args.Length == 0 ? "--activate" : string.Join(' ', args);
         if (command != "--activate" && args is not [DirectShellProjection.RunVerb or DirectShellService.MeasurementVerb, _, _, _]
             and not [DirectShellProjection.Previous or DirectShellProjection.Next, _])
         {
@@ -66,9 +45,6 @@ internal static class Program
         }
 
         string instance = ShellProfile.IpcPrefix + ".Instance." + sid + "." + session;
-#if LAUNCHER_UI_REVIEW
-        instance += "." + SlotReviewId;
-#endif
         using var mutex = new Mutex(true, @"Local\" + instance, out bool owner);
         bool itemCommand = args is [DirectShellProjection.RunVerb, _, _, _];
         string? coldLaunchError = null;
@@ -91,20 +67,8 @@ internal static class Program
         {
             InitializeShellIdentity();
             var store = new DirectJumpListStore(Path.Combine(directory, DirectJumpListStore.FileName));
-            string appId = ShellProfile.AppId ?? ShellProfile.IpcPrefix;
-#if LAUNCHER_GENERAL
+            string appId = ShellProfile.AppId;
             var service = new ShellSession().CreateDirectService(scope, message => Trace.WriteLine(message));
-#elif LAUNCHER_UI_REVIEW
-            var reviewGate = new object();
-            var service = new DirectShellService(store, Path.Combine(directory, "shell", "direct-publication.json"),
-                appId, Environment.ProcessPath!, scope, (plan, record, _) =>
-                {
-                    record(plan);
-                    return new(DirectShellOutcome.Normal, DirectShellProjection.Describe(plan.Normal), BeginListSlots: 10);
-                }, action => { lock (reviewGate) return action(); });
-#else
-            var service = CreateDisabledService(store, directory, appId, scope);
-#endif
             int activate = 0;
             var activation = new object();
             DirectEditorWindow? window = null;
@@ -146,7 +110,7 @@ internal static class Program
                 }
             }
 
-            var dispatcher = new DirectCommandDispatcher(service, review ? _ => throw new InvalidOperationException() : ItemLauncher.Start, Activate, ReportLaunchError);
+            var dispatcher = new DirectCommandDispatcher(service, ItemLauncher.Start, Activate, ReportLaunchError);
             if (service.IsCurrentMeasurementCommand(command)) Activate();
             var initial = command == "--activate" ? dispatcher.Accept(request, command) :
                 ColdCommand.RunDirectAsync(command, request, dispatcher);
@@ -160,9 +124,7 @@ internal static class Program
             AppIpc OpenIpc() => new(pipe, action => action(), _ =>
             {
                 Activate();
-            }, envelope =>
-                (!review || (DirectCommandDispatcher.TryReadEnvelope(envelope, out _, out var verb) && verb == "--activate")) &&
-                dispatcher.AcceptEnvelope(envelope));
+            }, dispatcher.AcceptEnvelope);
             var ipc = OpenIpc();
             Task? pending = null;
             void BeginShutdown()
@@ -190,25 +152,14 @@ internal static class Program
                 {
                     AppBuilder.Configure(() => new App(() =>
                     {
-                        JumpListSlotSettings? slots = null;
-                        Action<int>? selectSlotScenario = null;
-#if LAUNCHER_UI_REVIEW
-                        var fakeRegistry = new ReviewJumpListSlotRegistry(Path.Combine(directory, "fake-slot-user.dword"));
-                        slots = new(fakeRegistry, new(Path.Combine(directory, "slot-registry.json"), sid));
-                        selectSlotScenario = scenario => fakeRegistry.Scenario = scenario;
-#elif LAUNCHER_GENERAL
                         // General and Dev can change the same HKCU value, even across sessions.
                         string slotDirectory = Path.Combine(
                             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                             "JumpListLauncher.Avalonia.SlotRegistry", sid);
-                        slots = new(new WindowsJumpListSlotRegistry(),
+                        var slots = new JumpListSlotSettings(new WindowsJumpListSlotRegistry(),
                             new(Path.Combine(slotDirectory, "slot-registry.json"), sid));
-#endif
-#if LAUNCHER_UI_REVIEW || LAUNCHER_GENERAL
-                        slots!.MeasurementActive = () => service.ReadMeasurement().Session is not null;
-#endif
-                        var editor = new DirectEditorWindow(store, service, appId, scope, review, slots, selectSlotScenario,
-                            arguments => dispatcher.Accept(Guid.NewGuid(), arguments));
+                        slots.MeasurementActive = () => service.ReadMeasurement().Session is not null;
+                        var editor = new DirectEditorWindow(store, service, appId, scope, slots);
                         editor.Closed += (_, _) => BeginShutdown();
                         lock (activation)
                         {
@@ -249,10 +200,6 @@ internal static class Program
         catch (AbandonedMutexException) { return true; }
     }
 
-    private static DirectShellService CreateDisabledService(DirectJumpListStore store, string directory,
-        string appId, string scope) => new(store, Path.Combine(directory, "shell", "direct-publication.json"),
-            appId, Environment.ProcessPath!, scope, (_, _, _) => new(DirectShellOutcome.Skipped),
-            action => action(), simulated: false);
 }
 public sealed class App : Application
 {

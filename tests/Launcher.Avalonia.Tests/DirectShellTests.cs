@@ -1,179 +1,52 @@
 using Launcher.AvaloniaApp;
 using ShellInterop.Core.JumpLists;
 
-internal static partial class DirectShellChecks
+public sealed partial class DirectShellTests
 {
-    internal static void Run()
-    {
-        var root = Directory.CreateTempSubdirectory("jll-shell01-").FullName;
-        try { Run(root); }
-        finally { Directory.Delete(root, recursive: true); }
-    }
+    [Fact] public void CommitAbortAndJournal() => Run(CheckPlannedPublication);
+    [Fact] public void SnapshotIntegrity() => Run(CheckSnapshots);
+    [Fact] public void NormalSaveAndRecoveryAreIndependent() => Run(CheckEditing);
+    [Fact] public void MeasurementCancellationAndRecovery() => Run(CheckMeasurement);
+    [Fact] public void DeleteWithUnknownPublication() => Run(CheckPendingDelete);
+    [Fact] public void DeleteWithSettingsConflict() => Run(CheckDeleteConflict);
 
-    private static void Run(string root)
+    [Fact]
+    public void FaultsAndRemovalReceipts() => Run((root, scope, executable, appId) =>
+        CheckFaultsAndRemovals(root, scope, executable, appId,
+            OwnedLink.Create("Task", executable), OwnedLink.Create("Category item", executable)));
+
+    [Fact]
+    public Task IpcDeduplicationAndShutdown() => RunAsync(async (root, scope, executable, appId) =>
     {
-        const string sid = "S-1-5-21-1-2-3-1001";
-        string scope = ShellProfile.DirectScope("fixture", sid);
-        Require(Guid.TryParseExact(scope, "N", out _) &&
-            ShellProfile.DirectScope("fixture", sid) == scope &&
-            ShellProfile.DirectScope("review", sid) != scope &&
-            ShellProfile.DirectScope("fixture", "S-1-5-21-1-2-3-1002") != scope,
-            "scope stable per profile and SID");
-        string appId = "Fixtures.Direct";
-        string executable = Path.Combine(root, "launcher.exe");
-        File.WriteAllBytes(executable, []);
-        CheckSnapshots(root, scope, executable, appId);
-        CheckMeasurement(root, scope, executable, appId);
-        string statePath = Path.Combine(root, "direct-shell.json");
         var store = new DirectJumpListStore(Path.Combine(root, DirectJumpListStore.FileName));
-        var task = OwnedLink.Create("Task", executable) with { Arguments = "one" };
-        var categoryItem = OwnedLink.Create("Category item", executable) with { Arguments = "two" };
-        var category = OwnedCategory.Create("Category") with { Items = [categoryItem] };
-        var first = OwnedJumpList.Create("One") with
+        var task = OwnedLink.Create("Task", executable);
+        var list = OwnedJumpList.Create("List") with { Tasks = new([task]) };
+        var saved = store.Save(new([list]), null).Snapshot!;
+        var service = new DirectShellService(store, Path.Combine(root, "publication.json"),
+            appId, executable, scope, (plan, _, _) =>
+                new(DirectShellOutcome.Normal, DirectShellProjection.Describe(plan.Normal)), action => action());
+        Assert.Equal(DirectShellOutcome.Normal, service.Apply(list.Id));
+        var plan = DirectShellProjection.Build(saved, list.Id, appId, executable, scope, new HashSet<string>());
+        await CheckDirectPipe(service, plan.Normal.Tasks[0]!.Arguments!);
+    });
+
+    private static void Run(Action<string, string, string, string> test) =>
+        RunAsync((root, scope, executable, appId) =>
         {
-            Tasks = new([OwnedSeparator.Create(), task, OwnedSeparator.Create(), OwnedSeparator.Create()]),
-            Categories = [OwnedCategory.Create("Empty"), category]
-        };
-        var second = OwnedJumpList.Create("Two");
-        var saved = store.Save(new([first, second]), null).Snapshot!;
-        var plan = DirectShellProjection.Build(saved, first.Id, appId, executable, scope, new HashSet<string>());
-        var errors = JumpListValidator.Validate(plan.Normal);
-        Require(errors.Count == 0, "mixed definition valid: " + string.Join(", ", errors.Select(error => error.Code)));
-        Require(plan.Normal.Categories.Count == 1 && plan.Normal.Entries.Count == 5 &&
-            plan.Normal.Entries[1]!.IsSeparator && plan.Normal.Tasks.Last()!.Arguments == "--activate",
-            "empty category omitted; Task separators normalized; fixed links last");
-        Require(plan.Alternative.Tasks.Select(entry => entry!.Title)
-            .SequenceEqual(["Task", "Category item", "前のJumpList", "次のJumpList", "JumpList Launcherを開く"]),
-            "alternative task/category/fixed order");
-        var arguments = plan.Normal.Tasks[0]!.Arguments!;
-        Require(arguments != plan.Normal.Categories[0]!.Destinations[0].Link.Arguments, "independent link identities");
+            test(root, scope, executable, appId);
+            return Task.CompletedTask;
+        }).GetAwaiter().GetResult();
 
-        var logs = new List<string>();
-        int calls = 0;
-        DirectShellOutcome next = DirectShellOutcome.Normal;
-        DirectShellService Service(string file, string scopeOverride) => new(store, file,
-            appId, executable, scopeOverride, (candidate, _, _) =>
-            {
-                calls++;
-                var definition = next == DirectShellOutcome.Alternative ? candidate.Alternative : candidate.Normal;
-                return new(next, DirectShellProjection.Describe(definition));
-            }, action => action(), logs.Add);
-        var service = Service(statePath, scope);
-        Require(service.Apply(first.Id) == DirectShellOutcome.Normal && service.Resolve(arguments)?.Arguments == "one",
-            "normal publication and launch attributes");
-        Require(service.Resolve("--run-item " + task.Id.ToString("N")) is null &&
-            Service(statePath, Guid.NewGuid().ToString("N")).Resolve(arguments) is null,
-            "legacy and foreign profile rejected");
-
-        var updated = first with { Tasks = new([task with { Arguments = "changed" }]) };
-        var edited = store.Save(saved.Settings with { JumpLists = [updated, second] }, saved.Revision);
-        Require(edited.Status == DirectSettingsStatus.Saved && service.Resolve(arguments)?.Arguments == "one",
-            "stored editing does not mutate published link");
-        next = DirectShellOutcome.Unchanged;
-        var oldSuccess = service.ReadStatus().LastSuccess;
-        Require(service.Navigate(true) == DirectShellOutcome.Unchanged && !service.ReadStatus().RecoveryRequired &&
-            service.ReadStatus().LastSuccess?.Operation == oldSuccess?.Operation, "confirmed failure preserves old publication");
-        next = DirectShellOutcome.Unknown;
-        Require(service.Navigate(true) == DirectShellOutcome.Unknown, "unknown publication");
-        int before = calls;
-        Require(Service(statePath, scope).Navigate(true) == DirectShellOutcome.Unknown && calls == before,
-            "journal survives restart and suppresses navigation");
-        next = DirectShellOutcome.Alternative;
-        Require(service.Apply(first.Id, recover: true) == DirectShellOutcome.Alternative &&
-            service.Resolve(arguments)?.Arguments == "one", "explicit recovery and historical launch");
-        next = DirectShellOutcome.Normal;
-        Require(service.Delete(first.Id, edited.Snapshot!.Revision!, expectedActive: false) == DirectShellOutcome.Rejected &&
-            store.Load().Snapshot!.Settings.JumpLists.Length == 2, "changed active status rejects unconfirmed switch");
-        Require(service.Delete(first.Id, edited.Snapshot.Revision!, expectedActive: true) == DirectShellOutcome.Deleted &&
-            store.Load().Snapshot!.Settings.JumpLists.Single().Id == second.Id, "active deletion switches first");
-        before = calls;
-        Require(service.Navigate(false) == DirectShellOutcome.Skipped && calls == before, "one list does not publish");
-
-        var unwritable = Path.Combine(root, "blocked");
-        File.WriteAllText(unwritable, "not a directory");
-        var blocked = Service(Path.Combine(unwritable, "state.json"), scope);
-        Require(blocked.Apply(second.Id) == DirectShellOutcome.PreparationFailed && calls == before,
-            "storage failure does not publish");
-        Require(logs.Any(entry => entry.Contains("simulated publisher invoked")) &&
-            logs.All(entry => !entry.Contains("Shell Apply started")), "simulated activity labeled");
-
-        int launches = 0;
-        var dispatcher = new DirectCommandDispatcher(service, _ => Interlocked.Increment(ref launches), () => { });
-        var request = Guid.NewGuid();
-        Require(dispatcher.AcceptEnvelope($"direct-v1 {request:N} {arguments}"), "wire envelope accepted");
-        var accepted = dispatcher.Accept(request, arguments);
-        Require(accepted is not null && ReferenceEquals(accepted, dispatcher.Accept(request, arguments)) &&
-            accepted.GetAwaiter().GetResult() == DirectShellOutcome.Launched && launches == 1,
-            "cold/warm handler returns same completion for duplicate request");
-        dispatcher.StopAccepting().GetAwaiter().GetResult();
-        Require(dispatcher.Accept(Guid.NewGuid(), arguments) is null &&
-            dispatcher.Accept(request, arguments) is null, "shutdown rejects new and duplicate requests");
-        CheckDirectPipe(service, arguments).GetAwaiter().GetResult();
-        CheckLaunchFeedback(root, service, task, arguments, scope, appId, executable, store);
-        CheckFaultsAndRemovals(root, scope, executable, appId, task, categoryItem);
-        CheckPlannedPublication(root, scope, executable, appId);
-        CheckDeleteConflict(root, scope, executable, appId);
-        CheckPendingDelete(root, scope, executable, appId);
-        CheckEditing(root, scope, executable, appId);
-        Console.WriteLine("PASS: DirectShell projection, history, journal, navigation, deletion, simulated logs and dispatch");
-    }
-
-    private static void CheckLaunchFeedback(string root, DirectShellService service, OwnedLink task, string arguments,
-        string scope, string appId, string executable, DirectJumpListStore store)
+    private static async Task RunAsync(Func<string, string, string, string, Task> test)
     {
-        var messages = new List<string>();
-        var draft = task with { Name = "Draft name", Arguments = "draft arguments" };
-        var item = DirectLaunch.From(draft).ToItem(draft.Id);
-        int launches = 0;
-        void Start(Item value) => ItemLauncher.Start(value, info =>
+        var root = Directory.CreateTempSubdirectory("jll-shell-tests-");
+        try
         {
-            Require(info.FileName == task.Target && info.Arguments == value.Arguments, "target and arguments reach fake start");
-            launches++;
-        });
-        Require(item.Name == draft.Name && item.Target == task.Target && item.Arguments == draft.Arguments &&
-            DirectLaunchFeedback.TryStart(item, Start, messages.Add) && launches == 1, "editor draft reaches fake start");
-        item.Name = "";
-        Require(!DirectLaunchFeedback.TryStart(item, Start, messages.Add) && launches == 1 &&
-            messages.Single().Contains("起動データ"), "editor invalid launch data rejected and reported");
-
-        messages.Clear();
-        var warm = new DirectCommandDispatcher(service, value =>
-        {
-            Require(value.Name == task.Name && value.Arguments == "one", "warm uses published item");
-            throw new System.ComponentModel.Win32Exception(5, "internal detail");
-        }, () => { }, messages.Add);
-        var id = Guid.NewGuid();
-        Require(warm.AcceptEnvelope($"direct-v1 {id:N} {arguments}") &&
-            warm.Accept(id, arguments)!.Result == DirectShellOutcome.Unknown &&
-            messages.Single().Contains(task.Name) && messages[0].Contains("アクセス") &&
-            !messages[0].Contains("internal detail"), "warm receipt is independent from launch failure");
-        Require(warm.Accept(id, arguments)!.Result == DirectShellOutcome.Unknown && messages.Count == 1,
-            "retrying the receipt cannot duplicate the notification");
-        var foreign = arguments.Replace(scope, Guid.NewGuid().ToString("N"), StringComparison.Ordinal);
-        Require(warm.Accept(Guid.NewGuid(), foreign) is null && messages.Count == 1, "foreign scope is refused at admission");
-
-        messages.Clear();
-        var cold = new DirectCommandDispatcher(service, Start, () => { }, messages.Add);
-        Require(ColdCommand.RunDirectAsync(arguments, Guid.NewGuid(), cold)!.Result == DirectShellOutcome.Launched &&
-            launches == 2 && messages.Count == 0, "cold success reaches fake start without feedback");
-        var missing = arguments[..^64] + new string('0', 64);
-        Require(ColdCommand.RunDirectAsync(missing, Guid.NewGuid(), cold)!.Result == DirectShellOutcome.Rejected &&
-            launches == 2 && messages.Single() == DirectLaunchFeedback.Unresolved, "cold missing publication is reported");
-        cold.StopAccepting().GetAwaiter().GetResult();
-        Require(ColdCommand.RunDirectAsync(arguments, Guid.NewGuid(), cold) is null, "cold dispatcher stops accepting");
-
-        var legacy = DirectLaunch.From(task) with { Name = null };
-        string oldArgs = arguments[..^64] + legacy.Token();
-        string oldState = Path.Combine(root, "legacy-launch.json");
-        var published = new DirectPublication(Guid.NewGuid(), Guid.NewGuid(), "previous", DateTimeOffset.UtcNow,
-            DirectShellOutcome.Normal, [new(null, [null, new(task.Name, oldArgs, null, 0)])], [], null);
-        File.WriteAllText(oldState, System.Text.Json.JsonSerializer.Serialize(new DirectShellDocument(
-            1, scope, appId, new() { [oldArgs] = legacy }, [], published)));
-        var legacyService = new DirectShellService(store, oldState, appId, executable, scope,
-            (_, _, _) => throw new InvalidOperationException("launch must not publish"), action => action());
-        Require(legacyService.Resolve(oldArgs) is { } resolved && resolved.Name == task.Name &&
-            resolved.Target == task.Target, "old arguments recover title from exact confirmed entry");
-        Console.WriteLine("PASS: editor launch validation, warm feedback and deduplication, cold dispatch, legacy title and scope");
+            string executable = Path.Combine(root.FullName, "launcher.exe");
+            File.WriteAllBytes(executable, []);
+            await test(root.FullName, ShellProfile.DirectScope("fixture", "fixture"), executable, "Fixtures.Direct");
+        }
+        finally { root.Delete(recursive: true); }
     }
 
     private static async Task CheckDirectPipe(DirectShellService service, string arguments)

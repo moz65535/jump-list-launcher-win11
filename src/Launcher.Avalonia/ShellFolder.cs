@@ -86,14 +86,12 @@ internal static partial class ShellFolder
                         }
                         else if (ItemLauncher.IsOpticalDriveRoot(path)) requiresShellDrop = true;
                     }
-#if LAUNCHER_GENERAL || LAUNCHER_UI_REVIEW
                     else if (IsAppsFolder(source + offsets[0]))
                     {
                         if (items.Length != 1 || BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(offsets[i])) == 0)
                             throw new ArgumentException("アプリは AppsFolder から1件ずつドロップしてください。");
                         return [ReadDroppedApp(pidl, parsingName)];
                     }
-#endif
                     else
                     {
                         throw new ArgumentException("このShell項目には対応する永続識別子がありません: " +
@@ -131,14 +129,9 @@ internal static partial class ShellFolder
     {
         if (appsFolderAumid is null) return TryResolve(shellParsingName, out pidl);
         pidl = 0;
-#if LAUNCHER_GENERAL || LAUNCHER_UI_REVIEW
         return shellParsingName is null && TryResolveApp(appsFolderAumid, out pidl);
-#else
-        return false;
-#endif
     }
 
-#if LAUNCHER_GENERAL || LAUNCHER_UI_REVIEW
     private const string AppsFolder = "shell:AppsFolder";
 
     private static bool IsAppsFolder(nint parent)
@@ -181,7 +174,6 @@ internal static partial class ShellFolder
         }
         finally { if (pidl == 0) Marshal.FreeCoTaskMem(candidate); }
     }
-#endif
 
     private static bool TryParse(string parsingName, out nint pidl, bool traceFailure = false)
     {
