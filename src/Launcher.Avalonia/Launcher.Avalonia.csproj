@@ -4,6 +4,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <Version>1.0.1</Version>
     <Product>JumpList Launcher</Product>
+    <Company>Moz</Company>
     <AssemblyTitle>JumpList Launcher</AssemblyTitle>
     <Description>JumpList Launcher</Description>
     <ApplicationIcon>..\..\assets\branding\final\icon-stable.ico</ApplicationIcon>

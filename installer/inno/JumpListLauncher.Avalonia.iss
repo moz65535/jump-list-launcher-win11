@@ -5,9 +5,10 @@
 #define SetupIcon "..\..\assets\branding\final\icon-stable.ico"
 #endif
 #define ProductName "JumpList Launcher"
-; DEC-015: ProductName is the public display name. ShortcutName keeps the 1.0.0 Start Menu LNK name
-; so an update reuses the same shortcut (pin and JumpList identity) without a duplicate.
-#define ShortcutName "JumpList Launcher Avalonia"
+; DEC-015: ProductName and ShortcutName are the public display name. LegacyShortcutName is the 1.0.0
+; Start Menu LNK name; an owned legacy LNK is renamed to ShortcutName in [Code] (CurStepChanged).
+#define ShortcutName "JumpList Launcher"
+#define LegacyShortcutName "JumpList Launcher Avalonia"
 #define InstallPath "{localappdata}\Programs\JumpListLauncher.Avalonia.General\app"
 
 [Setup]
@@ -42,7 +43,7 @@ Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 Source: "..\payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{userprograms}\{#ShortcutName}"; Filename: "{app}\Launcher.Avalonia.exe"; WorkingDir: "{app}"; AppUserModelID: "Moz.JumpListLauncher.Avalonia.General"
+Name: "{userprograms}\{#ShortcutName}"; Filename: "{app}\Launcher.Avalonia.exe"; WorkingDir: "{app}"; AppUserModelID: "Moz.JumpListLauncher.Avalonia.General"; Check: ShouldCreateShortcut
 
 [Code]
 const
@@ -53,11 +54,84 @@ const
 
 var
   RemoveUserData: Boolean;
+  SkipNewShortcut: Boolean;
 
 function GetFileAttributes(FileName: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall uninstallonly';
 
 
+
+function ShortcutPath(Name: String): String;
+begin
+  Result := AddBackslash(ExpandConstant('{userprograms}')) + Name + '.lnk';
+end;
+
+// Ownership: the LNK launches this product's EXE from the official install path,
+// with no arguments and the product working folder. (AUMID is not readable here.)
+function IsProductShortcut(Path: String): Boolean;
+var
+  Shell, Link: Variant;
+  Target, Arguments, WorkDir: String;
+begin
+  Result := False;
+  if not FileExists(Path) then
+    Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(Path);
+    Target := Link.TargetPath;
+    Arguments := Link.Arguments;
+    WorkDir := Link.WorkingDirectory;
+    Result := (CompareText(Target, ExpandConstant('{#InstallPath}\Launcher.Avalonia.exe')) = 0) and
+      (Arguments = '') and
+      (CompareText(RemoveBackslashUnlessRoot(WorkDir), ExpandConstant('{#InstallPath}')) = 0);
+  except
+    Log('Shortcut ownership check failed: ' + Path);
+    Result := False;
+  end;
+end;
+
+procedure MigrateLegacyShortcut;
+var
+  OldPath, NewPath: String;
+begin
+  SkipNewShortcut := False;
+  OldPath := ShortcutPath('{#LegacyShortcutName}');
+  NewPath := ShortcutPath('{#ShortcutName}');
+  if FileExists(NewPath) and not IsProductShortcut(NewPath) then begin
+    SkipNewShortcut := True;
+    Log('Shortcut name is used by another LNK; it is left untouched and not created: ' + NewPath);
+    Exit;
+  end;
+  if not FileExists(OldPath) then
+    Exit;
+  if not IsProductShortcut(OldPath) then begin
+    Log('Legacy-named LNK is not owned by this product; left untouched: ' + OldPath);
+    Exit;
+  end;
+  if FileExists(NewPath) then begin
+    if DeleteFile(OldPath) then
+      Log('Duplicate legacy LNK removed (new LNK already owned): ' + OldPath)
+    else
+      Log('Duplicate legacy LNK could not be removed: ' + OldPath);
+  end else if RenameFile(OldPath, NewPath) then
+    Log('Legacy LNK renamed: ' + OldPath + ' -> ' + NewPath)
+  else begin
+    SkipNewShortcut := True;
+    Log('Legacy LNK rename failed; the legacy LNK is kept as the launch path: ' + OldPath);
+  end;
+end;
+
+function ShouldCreateShortcut: Boolean;
+begin
+  Result := not SkipNewShortcut;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    MigrateLegacyShortcut;
+end;
 
 function ProductImageAvailable: Boolean;
 var
@@ -151,6 +225,15 @@ var
   Attributes: Cardinal;
   ErrorCode: Integer;
 begin
+  if CurUninstallStep = usPostUninstall then begin
+    // Exact legacy path only, and only when it is still this product's LNK.
+    if IsProductShortcut(ShortcutPath('{#LegacyShortcutName}')) then begin
+      if DeleteFile(ShortcutPath('{#LegacyShortcutName}')) then
+        Log('Owned legacy-named LNK removed.')
+      else
+        Log('Owned legacy-named LNK could not be removed.');
+    end;
+  end;
   if (CurUninstallStep <> usPostUninstall) or UninstallSilent or
     not RemoveUserData then
     Exit;

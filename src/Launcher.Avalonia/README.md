@@ -25,7 +25,7 @@ General の正式インストーラーには Inno Setup 7.1.1 を採用しまし
 | AUMID | `Moz.JumpListLauncher.Avalonia.General` |
 | 正式配備先 | `%LOCALAPPDATA%\Programs\JumpListLauncher.Avalonia.General\app`（固定） |
 | 製品データ | `%LOCALAPPDATA%\JumpListLauncher.Avalonia.General` |
-| 正式ショートカット | 現ユーザーのスタートメニュー Programs に `JumpList Launcher Avalonia.lnk` を作成（1.0.0 からの更新でピン・JumpList を維持するため名称は変更しない。DEC-015） |
+| 正式ショートカット | 現ユーザーのスタートメニュー Programs に `JumpList Launcher.lnk` を作成（1.0.0 の `JumpList Launcher Avalonia.lnk` は所有確認のうえ同一ディレクトリ内でリネームして移行する。DEC-015。実機でのピン・JumpList 維持は後続 VM 検証で確認） |
 | 起動 | `Launcher.Avalonia.exe`、引数なし、作業ディレクトリは EXE の親 |
 | 対象とインストール範囲 | Windows 11 x64、per-user、非昇格、日本語のインストール・アンインストール UI |
 | 製品形式とランタイム | .NET 10 Framework-dependent、`Microsoft.NETCore.App` 10.x x64 が必要 |

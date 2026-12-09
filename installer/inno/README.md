@@ -42,6 +42,10 @@ Get-FileHash -LiteralPath $installer -Algorithm SHA256 -ErrorAction Stop
 
 `InstallerVersion` はセットアップのバージョンです。指定省略時は ISS の既定値 `1.0.1` になります。`SetupIcon` は Setup とアンインストーラーのアイコンで、省略時はリポジトリ内の `assets/branding/final/icon-stable.ico` を相対参照します。作業領域へ ISS だけをコピーする場合は絶対パスを指定してください。更新用のビルドでも同一製品系列の AppId、AUMID、正式配備先を維持します。
 
+## スタートメニューのショートカット名（DEC-015）
+
+正式名は `JumpList Launcher.lnk`。1.0.0 の `JumpList Launcher Avalonia.lnk` は、更新時に ISS の `[Code]` が対象 EXE・作業フォルダー・引数で所有確認したうえで同一ディレクトリ内でリネームし、続く `[Icons]` が同じパスを更新する。他の LNK は上書き・削除せず、リネーム失敗時は旧 LNK を残す。アンインストールでは所有確認済みの旧名称 LNK のみ削除する。実機でのピン・JumpList 維持は後続 VM 検証で確認する。
+
 ## 正式配布前の確認
 
 前工程で個人・非商用開発での利用条件を確認し、ISCC のログに `Non-commercial use only` が出力されました。正式公開・第三者への再配布は保留中です。生成インストーラーの再配布条件、アプリ本体の配布条件、依存ライブラリのライセンス原文、著作権表示・第三者通知、ネイティブ資産の通知要件、署名・公開時の扱いを別工程で確認します。

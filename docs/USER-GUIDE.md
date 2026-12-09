@@ -8,7 +8,7 @@ JumpList Launcher は、Windows 11 のタスクバーから、よく使うアプ
 
 1. Windows 11 x64 で、[.NET 10 Runtime の公式ダウンロード](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0)から Windows 用 **.NET Runtime** の x64 版をインストールします。
 2. [最新版のリリース](https://github.com/moz65535/jump-list-launcher-win11/releases/latest) の添付ファイル（Assets）からインストーラー（*-setup.exe）を入手し、利用する Windows ユーザーで実行します。
-3. スタートメニューで「JumpList Launcher Avalonia」を探し、通常の権限で起動します。同じスタートメニュー項目からタスクバーにピン留めします。Windows の表示によっては、右クリックメニューの「その他」にピン留め操作があります。
+3. スタートメニューで「JumpList Launcher」を探し、通常の権限で起動します。同じスタートメニュー項目からタスクバーにピン留めします。Windows の表示によっては、右クリックメニューの「その他」にピン留め操作があります。
 4. 初回構成に項目を追加し、「保存」→「明示反映」の順に操作します。タスクバーのピンを右クリックして確認します。
 
 初回正式版（1.0.0）のインストーラーとアプリはコード署名されていません。Windows が発行元不明などの警告を表示する場合があります。上記の公式リリースから入手し、実行前に PowerShell の `Get-FileHash -Algorithm SHA256 -LiteralPath <ダウンロードしたファイルのパス>` で求めた値を、公開された SHA-256 と照合できます。チェックサムはコード署名の代替ではありません。値が一致しない場合は実行せず、公式リリースから入手し直してください。

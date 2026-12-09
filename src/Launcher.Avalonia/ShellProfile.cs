@@ -5,7 +5,7 @@ internal static class ShellProfile
 
     internal const string AppId = "Moz.JumpListLauncher.Avalonia.General";
     internal const string IpcPrefix = AppId;
-    internal const string ShortcutName = "JumpList Launcher Avalonia.lnk";
+    internal const string ShortcutName = "JumpList Launcher.lnk";
     internal const string SettingsDirectory = "JumpListLauncher.Avalonia.General";
     internal static string ModeName => "General Distribution";
 

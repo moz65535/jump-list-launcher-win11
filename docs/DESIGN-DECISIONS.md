@@ -135,11 +135,14 @@
 
 ## DEC-015 製品の表示名と内部識別子の分離
 
-状態 **ACTIVE**（2026-12-09、APP-31-PRODUCT-NAME-FIX01 のユーザー指示）
+状態 **ACTIVE**（2026-12-09、APP-31-PRODUCT-NAME-FIX01 のユーザー指示。APP-31-PRODUCT-NAME-FIX02 で LNK 名と CompanyName の方針を改訂）
 
 - 利用者向けの正式製品名は「JumpList Launcher」とする。実装フレームワーク名の Avalonia は、Setup・アプリ一覧・アンインストール画面・ウィンドウタイトル・About・EXE／DLL／Setup のバージョン情報・README／ユーザーガイドの製品名に使わない。技術説明、第三者ライセンス・著作権表示、WPF との比較・開発履歴での Avalonia の記載は維持する。
 - 表示名と内部識別子を分離する。`Launcher.Avalonia.exe` 等の内部ファイル名、プロジェクト名・名前空間、AUMID（`Moz.JumpListLauncher.Avalonia.General`）、Inno Setup AppId、正式配備先、設定保存先・形式、IPC・mutex 識別子、ショートカットの起動対象・引数・作業フォルダー、JumpList の発行・測定・復旧処理は、表示名の変更を理由に変更しない。
-- Start Menu のショートカット名は `JumpList Launcher Avalonia.lnk` を維持する。Inno Setup は更新時に、新しいスクリプトにないショートカットを削除しないため、名称を変えると旧 LNK が残って重複する。旧 LNK の無条件削除・再作成、再ピン留めの強制、専用移行機構は設けない方針のため、1.0.0 からの更新でピンと JumpList を確実に維持できる現名称を維持する。名称を変更する場合は、実機の更新試験でピン維持を確認したうえで、ユーザーの明示的な承認を得る。
+- 利用者向けの正式名称は「JumpList Launcher」、EXE／DLL／Setup の CompanyName とインストーラーの Publisher は「Moz」とする（製品 csproj の `Company` と ISS の `AppPublisher`）。第三者 DLL・第三者の著作権表示は変更しない。
+- 正式な Start Menu のショートカット名は `JumpList Launcher.lnk` とする（FIX02 のユーザー承認による改訂）。1.0.0 の `JumpList Launcher Avalonia.lnk` からの更新では、ISS の `[Code]` が、旧 LNK の対象 EXE・作業フォルダー・引数が自アプリの配備先と一致すること（所有確認）を確かめたうえで、同一ディレクトリ内でリネームして新名称へ移行し、続く `[Icons]` が同じパスを更新する。新名称が既に存在し自アプリのものでない場合、リネームが失敗した場合は、新名称の作成を見送り旧 LNK を残して起動経路を維持する。新旧とも自アプリのものなら旧のみを削除する。他製品・ユーザー作成の LNK は上書き・削除しない。アンインストールでは、所有確認済みの旧名称 LNK だけを正確なパスで削除する。無条件削除・ワイルドカード削除・タスクバー内部のピンファイルやレジストリの直接操作は行わない。
+- リネームだけで既存ピン・JumpList の維持が保証されるとは判断しない。実 Setup の上書き更新・同一バージョンの再インストール・アンインストール・新規導入、および実 Shell でのピン維持は後続 VM 検証（limited-vm-verification-plan.md）で確認するまで未検証である。更新が途中で失敗した場合の Inno Setup のロールバックによる LNK の扱いも実機では未確認である。
+- （改訂前の方針・記録）FIX01 では次のとおり名称を維持していた：Start Menu のショートカット名は `JumpList Launcher Avalonia.lnk` を維持する。Inno Setup は更新時に、新しいスクリプトにないショートカットを削除しないため、名称を変えると旧 LNK が残って重複する。旧 LNK の無条件削除・再作成、再ピン留めの強制、専用移行機構は設けない方針のため、1.0.0 からの更新でピンと JumpList を確実に維持できる現名称を維持する。名称を変更する場合は、実機の更新試験でピン維持を確認したうえで、ユーザーの明示的な承認を得る。
 - 配布ファイル名は `JumpListLauncher-win-x64-<version>-setup.exe` とする。公開済み 1.0.0 の Setup 名（`JumpListLauncher.Avalonia-win-x64-1.0.0-setup.exe`）と、README の 1.0.0 直接リンクは、1.0.1 の正式公開まで変更しない。1.0.1 公開時に直接ダウンロードリンクを新しい Setup 名へ更新する。
 
 ## 根拠資料
