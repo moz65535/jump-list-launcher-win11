@@ -7,7 +7,7 @@ JumpList Launcher は、Windows 11 のタスクバーから、よく使うアプ
 ## インストールと初回起動
 
 1. Windows 11 x64 で、[.NET 10 Runtime の公式ダウンロード](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0)から Windows 用 **.NET Runtime** の x64 版をインストールします。
-2. 初回正式リリースの公開後、[GitHub Releases](https://github.com/moz65535/jump-list-launcher-win11/releases) の 1.0.0 の添付ファイルから `JumpListLauncher.Avalonia-win-x64-1.0.0-setup.exe` を入手し、利用する Windows ユーザーで実行します。
+2. [最新版のリリース](https://github.com/moz65535/jump-list-launcher-win11/releases/latest) の添付ファイル（Assets）からインストーラー（*-setup.exe）を入手し、利用する Windows ユーザーで実行します。
 3. スタートメニューで「JumpList Launcher Avalonia」を探し、通常の権限で起動します。同じスタートメニュー項目からタスクバーにピン留めします。Windows の表示によっては、右クリックメニューの「その他」にピン留め操作があります。
 4. 初回構成に項目を追加し、「保存」→「明示反映」の順に操作します。タスクバーのピンを右クリックして確認します。
 

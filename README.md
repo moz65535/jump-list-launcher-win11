@@ -6,6 +6,22 @@ JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右ク
 - 選んだ JumpList をタスクバーに反映し、「前のJumpList」「次のJumpList」で切り替えられます。
 - ランチャーが終了している状態でも、JumpList から登録項目の起動や「前／次」の操作ができます。
 
+## ダウンロードと動作環境
+
+**Windows 11 x64** と **.NET 10 Runtime x64**（`Microsoft.NETCore.App` 10.x）が必要です。
+
+通常は [最新版のリリース](https://github.com/moz65535/jump-list-launcher-win11/releases/latest) の添付ファイル（Assets）から Inno Setup のインストーラー（*-setup.exe）を入手してください。正式配布はインストーラー版のみです。
+
+- 初回正式版 1.0.0：[リリースノート](https://github.com/moz65535/jump-list-launcher-win11/releases/tag/v1.0.0) ／ [Setup を直接ダウンロード（Windows x64）](https://github.com/moz65535/jump-list-launcher-win11/releases/download/v1.0.0/JumpListLauncher.Avalonia-win-x64-1.0.0-setup.exe)
+
+初回正式版（1.0.0）のインストーラーとアプリはコード署名されていません。Windows が発行元不明などの警告を表示する場合があります。公式リリースに掲載されている SHA-256 と、入手したインストーラーの SHA-256 を照合できます。チェックサムはコード署名の代替ではありません。
+
+1. [.NET 10 の公式ダウンロード](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0)から Windows 用 .NET Runtime の x64 版を導入し、インストーラーを実行します。
+2. スタートメニューの「JumpList Launcher Avalonia」から起動し、そのショートカットをタスクバーにピン留めします。
+3. 起動項目を追加して「保存」で設定を記録し、「明示反映」で Windows に登録します。タスクバーのピンを右クリックして表示を確認します。
+
+詳しい操作・更新・バックアップは [ユーザーガイド](docs/USER-GUIDE.md) を参照してください。表示件数やカテゴリの表示は Windows が決定します。不具合は [GitHub Issues](https://github.com/moz65535/jump-list-launcher-win11/issues) で報告してください。
+
 ## 画面
 
 ### メイン画面
@@ -15,20 +31,6 @@ JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右ク
 ### タスクバーの JumpList
 
 ![登録項目と前後のリストへ切り替えるタスクを表示したタスクバーの右クリックメニュー](docs/images/taskbar-jumplist.png)
-
-## 動作環境と入手方法
-
-**Windows 11 x64** と **.NET 10 Runtime x64**（`Microsoft.NETCore.App` 10.x）が必要です。
-
-正式リリースは準備中です。公開後は [GitHub Releases](https://github.com/moz65535/jump-list-launcher-win11/releases) のリリース添付ファイルから Inno Setup のインストーラー（`JumpListLauncher.Avalonia-win-x64-1.0.0-setup.exe`）を入手してください。正式配布はインストーラー版のみです。
-
-初回正式版（1.0.0）のインストーラーとアプリはコード署名されていません。Windows が発行元不明などの警告を表示する場合があります。公式リリースに掲載する SHA-256 と、入手したインストーラーの SHA-256 を照合できます。チェックサムはコード署名の代替ではありません。
-
-1. [.NET 10 の公式ダウンロード](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0)から Windows 用 .NET Runtime の x64 版を導入し、インストーラーを実行します。
-2. スタートメニューの「JumpList Launcher Avalonia」から起動し、そのショートカットをタスクバーにピン留めします。
-3. 起動項目を追加して「保存」で設定を記録し、「明示反映」で Windows に登録します。タスクバーのピンを右クリックして表示を確認します。
-
-詳しい操作・更新・バックアップは [ユーザーガイド](docs/USER-GUIDE.md) を参照してください。表示件数やカテゴリの表示は Windows が決定します。不具合は [GitHub Issues](https://github.com/moz65535/jump-list-launcher-win11/issues) で報告してください。
 
 ## 開発
 
