@@ -12,9 +12,12 @@ JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右ク
 
 通常は [最新版のリリース](https://github.com/moz65535/jump-list-launcher-win11/releases/latest) の添付ファイル（Assets）から Inno Setup のインストーラー（*-setup.exe）を入手してください。正式配布はインストーラー版のみです。
 
+- 最新版 1.0.1：[リリースノート](https://github.com/moz65535/jump-list-launcher-win11/releases/tag/v1.0.1) ／ [Setup を直接ダウンロード（Windows x64）](https://github.com/moz65535/jump-list-launcher-win11/releases/download/v1.0.1/JumpListLauncher-win-x64-1.0.1-setup.exe) ／ [SHA-256（SHA256SUMS.txt）](https://github.com/moz65535/jump-list-launcher-win11/releases/download/v1.0.1/SHA256SUMS.txt)
 - 初回正式版 1.0.0：[リリースノート](https://github.com/moz65535/jump-list-launcher-win11/releases/tag/v1.0.0) ／ [Setup を直接ダウンロード（Windows x64）](https://github.com/moz65535/jump-list-launcher-win11/releases/download/v1.0.0/JumpListLauncher.Avalonia-win-x64-1.0.0-setup.exe)
 
-初回正式版（1.0.0）のインストーラーとアプリはコード署名されていません。Windows が発行元不明などの警告を表示する場合があります。公式リリースに掲載されている SHA-256 と、入手したインストーラーの SHA-256 を照合できます。チェックサムはコード署名の代替ではありません。
+1.0.0 から更新する場合は、1.0.1 のインストーラーを上書き実行します。既存の設定・JumpList・タスクバーのピンは維持されます。更新前からのピンには旧製品名が表示される場合がありますが、再ピン留めは必須ではありません。詳細は[ユーザーガイドの既知の制限事項](docs/USER-GUIDE.md#既知の制限事項)を参照してください。
+
+インストーラーとアプリはコード署名されていません。Windows が発行元不明などの警告を表示する場合があります。公式リリースに掲載されている SHA-256 と、入手したインストーラーの SHA-256 を照合できます。チェックサムはコード署名の代替ではありません。
 
 1. [.NET 10 の公式ダウンロード](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0)から Windows 用 .NET Runtime の x64 版を導入し、インストーラーを実行します。
 2. スタートメニューの「JumpList Launcher」から起動し、そのショートカットをタスクバーにピン留めします。
@@ -30,7 +33,7 @@ JumpList Launcher は、Windows 11 のタスクバーにあるアプリの右ク
 
 ### タスクバーの JumpList
 
-![登録項目と前後のリストへ切り替えるタスクを表示したタスクバーの右クリックメニュー](docs/images/taskbar-jumplist.png)
+![登録項目と前後のリストへ切り替えるタスクを表示したタスクバーの右クリックメニュー（1.0.0 から更新した環境のため、ピンの項目名に旧名称が残っています）](docs/images/taskbar-jumplist.png)
 
 ## 開発
 
