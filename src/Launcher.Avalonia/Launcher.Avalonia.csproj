@@ -2,6 +2,8 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <Version>1.0.1</Version>
+    <ApplicationIcon>..\..\assets\branding\final\icon-stable.ico</ApplicationIcon>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <DebugType>none</DebugType>
@@ -12,6 +14,8 @@
     <InternalsVisibleTo Include="Launcher.Avalonia.Tests" />
     <AvaloniaResource Include="..\..\assets\branding\final\icon-stable-128.png"
                       Link="Assets/ProductIcon.png" />
+    <AvaloniaResource Include="..\..\assets\branding\final\icon-stable.ico"
+                      Link="Assets/ProductIcon.ico" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
     <PackageReference Include="ShellInterop.Core" Version="0.2.0-preview.2" />

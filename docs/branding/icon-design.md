@@ -96,3 +96,11 @@ python scripts/Generate-NavigationIcons.py --node-modules '<sharp を含む node
 ## 今回分のreview.diff
 
 既存のリポジトリルートreview.diffは上書きしない。今回分は成果物フォルダー内のbranding/review.diffに保存する。開始時点の全追跡/未追跡ファイルを独立一時indexでtree化し、今回の3パスだけを加えた完了treeとの差分をgit diff --binary --full-indexで生成する。実indexは変更しない。diff --checkと、別の一時indexへのapply --cached --check / apply後のtree一致を確認する。既存UI・チャンネル・P2b-A等の差分は含めない。
+
+## Avalonia General の製品アイコン（2026-12-09、APP-31-ICON-HOTFIX01）
+
+上記の Stable／Dev の配色判断は WPF 当時の履歴として保持する。Avalonia 版 General の正式製品アイコンは、旧 Stable の正本 `assets/branding/final/icon-stable.ico`（採用デザインＡ、アクセント #63B3FF）に統一する。Dev の橙は Avalonia General では使用しない。
+
+- EXE の `ApplicationIcon`、Setup／アンインストーラーの `SetupIconFile`、全ウィンドウの既定アイコンは `icon-stable.ico` を参照する。Start Menu ショートカットとアプリ一覧の `UninstallDisplayIcon` は製品 EXE のアイコンを使う。
+- About の画像は同じデザインの `icon-stable-128.png` を使う。
+- 資産の複製や再生成はしない。ユーザーが登録した項目のアイコンと Windows 標準アイコンは対象外。

@@ -1,5 +1,8 @@
 ﻿#ifndef InstallerVersion
-#define InstallerVersion "1.0.0"
+#define InstallerVersion "1.0.1"
+#endif
+#ifndef SetupIcon
+#define SetupIcon "..\..\assets\branding\final\icon-stable.ico"
 #endif
 #define ProductName "JumpList Launcher Avalonia"
 #define InstallPath "{localappdata}\Programs\JumpListLauncher.Avalonia.General\app"
@@ -9,6 +12,7 @@ AppId={{A762261D-1DCA-4BB5-B481-0249DB892456}
 AppName={#ProductName}
 AppVersion={#InstallerVersion}
 VersionInfoVersion={#InstallerVersion}
+SetupIconFile={#SetupIcon}
 AppPublisher=Moz
 DefaultDirName={#InstallPath}
 DisableDirPage=yes

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
@@ -208,7 +209,21 @@ public sealed class App : Application
     public App() { }
     internal App(Func<Window> createWindow) => this.createWindow = createWindow;
 
-    public override void Initialize() => Styles.Add(new FluentTheme());
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        // Avalonia の既定アイコンではなく、製品アイコンを全ウィンドウの既定にする。失敗しても起動は継続する。
+        try
+        {
+            using var stream = AssetLoader.Open(new Uri("avares://Launcher.Avalonia/Assets/ProductIcon.ico"));
+            var icon = new WindowIcon(stream);
+            Styles.Add(new Style(x => x.OfType<Window>()) { Setters = { new Setter(Window.IconProperty, icon) } });
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            Trace.WriteLine($"Product window icon unavailable: {ex.Message}");
+        }
+    }
 
     internal static void ApplyTheme(LauncherTheme theme)
     {

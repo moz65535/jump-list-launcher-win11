@@ -32,7 +32,7 @@ dotnet publish src/Launcher.Avalonia/Launcher.Avalonia.csproj -c Release -r win-
 
 ```powershell
 $version = '1.0.1'
-& 'C:\Program Files\Inno Setup 7\ISCC.exe' --no-ide-signtools --no-signing --messages-jsonl "--define=InstallerVersion=$version" '.\installer\JumpListLauncher.Avalonia.iss'
+& 'C:\Program Files\Inno Setup 7\ISCC.exe' --no-ide-signtools --no-signing --messages-jsonl "--define=InstallerVersion=$version" "--define=SetupIcon=<リポジトリの assets\branding\final\icon-stable.ico の絶対パス>" '.\installer\JumpListLauncher.Avalonia.iss'
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
 
 $installer = ".\output\JumpListLauncher.Avalonia-win-x64-$version-setup.exe"
@@ -40,7 +40,7 @@ Get-Item -LiteralPath $installer -ErrorAction Stop
 Get-FileHash -LiteralPath $installer -Algorithm SHA256 -ErrorAction Stop
 ```
 
-`InstallerVersion` はセットアップのバージョンです。指定省略時は ISS の既定値 `1.0.0` になります。更新用のビルドでも同一製品系列の AppId、AUMID、正式配備先を維持します。
+`InstallerVersion` はセットアップのバージョンです。指定省略時は ISS の既定値 `1.0.1` になります。`SetupIcon` は Setup とアンインストーラーのアイコンで、省略時はリポジトリ内の `assets/branding/final/icon-stable.ico` を相対参照します。作業領域へ ISS だけをコピーする場合は絶対パスを指定してください。更新用のビルドでも同一製品系列の AppId、AUMID、正式配備先を維持します。
 
 ## 正式配布前の確認
 
