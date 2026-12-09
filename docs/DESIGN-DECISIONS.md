@@ -1,4 +1,4 @@
-# JumpList Launcher Avalonia の設計判断
+# JumpList Launcher の設計判断
 
 2026-12-02 の APP-30-DESIGN-DECISIONS01 以降、ユーザーが確定した方針を記録する。
 `ACTIVE` は適用中の設計判断。`RETIRED_PENDING_REMOVAL` は廃止決定済みでコード撤去待ちを示す。 `RETIRED` はコード撤去済み、`SUPERSEDED` は後継判断に置き換え済みを示す。
@@ -132,6 +132,15 @@
 - Debug／Release とも従来の General の製品動作を提供する。AUMID、保存先、IPC、配備、DEC-005〜007 の復旧契約を維持する。WPF の比較資産は維持する。
 - 独自モード、UiReview の模擬経路、ShellChecks は **RETIRED**。本体の起動から検証用分岐を外し、重要な異常系は Avalonia 製品アセンブリを参照する独立テストに残す。
 - 実 GUI・実 Shell は Hyper-V 上の製品と WinApp CLI で確認する。構成統一とソース撤去を今回の対象とし、新しい製品バイナリの実 VM・実 Shell・正式 Setup 検証は後続とする。
+
+## DEC-015 製品の表示名と内部識別子の分離
+
+状態 **ACTIVE**（2026-12-09、APP-31-PRODUCT-NAME-FIX01 のユーザー指示）
+
+- 利用者向けの正式製品名は「JumpList Launcher」とする。実装フレームワーク名の Avalonia は、Setup・アプリ一覧・アンインストール画面・ウィンドウタイトル・About・EXE／DLL／Setup のバージョン情報・README／ユーザーガイドの製品名に使わない。技術説明、第三者ライセンス・著作権表示、WPF との比較・開発履歴での Avalonia の記載は維持する。
+- 表示名と内部識別子を分離する。`Launcher.Avalonia.exe` 等の内部ファイル名、プロジェクト名・名前空間、AUMID（`Moz.JumpListLauncher.Avalonia.General`）、Inno Setup AppId、正式配備先、設定保存先・形式、IPC・mutex 識別子、ショートカットの起動対象・引数・作業フォルダー、JumpList の発行・測定・復旧処理は、表示名の変更を理由に変更しない。
+- Start Menu のショートカット名は `JumpList Launcher Avalonia.lnk` を維持する。Inno Setup は更新時に、新しいスクリプトにないショートカットを削除しないため、名称を変えると旧 LNK が残って重複する。旧 LNK の無条件削除・再作成、再ピン留めの強制、専用移行機構は設けない方針のため、1.0.0 からの更新でピンと JumpList を確実に維持できる現名称を維持する。名称を変更する場合は、実機の更新試験でピン維持を確認したうえで、ユーザーの明示的な承認を得る。
+- 配布ファイル名は `JumpListLauncher-win-x64-<version>-setup.exe` とする。公開済み 1.0.0 の Setup 名（`JumpListLauncher.Avalonia-win-x64-1.0.0-setup.exe`）と、README の 1.0.0 直接リンクは、1.0.1 の正式公開まで変更しない。1.0.1 公開時に直接ダウンロードリンクを新しい Setup 名へ更新する。
 
 ## 根拠資料
 

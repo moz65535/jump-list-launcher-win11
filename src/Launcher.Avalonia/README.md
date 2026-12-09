@@ -20,12 +20,12 @@ General の正式インストーラーには Inno Setup 7.1.1 を採用しまし
 
 | 項目 | 仕様 |
 |---|---|
-| 製品名／Publisher | JumpList Launcher Avalonia ／ Moz |
+| 製品名／Publisher | JumpList Launcher ／ Moz（利用者向け表示名。内部識別子は別管理、DEC-015） |
 | Inno Setup AppId | `{A762261D-1DCA-4BB5-B481-0249DB892456}` |
 | AUMID | `Moz.JumpListLauncher.Avalonia.General` |
 | 正式配備先 | `%LOCALAPPDATA%\Programs\JumpListLauncher.Avalonia.General\app`（固定） |
 | 製品データ | `%LOCALAPPDATA%\JumpListLauncher.Avalonia.General` |
-| 正式ショートカット | 現ユーザーのスタートメニュー Programs に `JumpList Launcher Avalonia.lnk` を作成 |
+| 正式ショートカット | 現ユーザーのスタートメニュー Programs に `JumpList Launcher Avalonia.lnk` を作成（1.0.0 からの更新でピン・JumpList を維持するため名称は変更しない。DEC-015） |
 | 起動 | `Launcher.Avalonia.exe`、引数なし、作業ディレクトリは EXE の親 |
 | 対象とインストール範囲 | Windows 11 x64、per-user、非昇格、日本語のインストール・アンインストール UI |
 | 製品形式とランタイム | .NET 10 Framework-dependent、`Microsoft.NETCore.App` 10.x x64 が必要 |

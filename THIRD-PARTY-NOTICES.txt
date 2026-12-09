@@ -1,4 +1,4 @@
-JumpList Launcher Avalonia — Third-party notices
+JumpList Launcher — Third-party notices
 
 Third-party code and assets are subject to their respective licenses.
 Open the files in the adjacent licenses directory to read the full terms,

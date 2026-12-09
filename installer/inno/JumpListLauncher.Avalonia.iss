@@ -4,7 +4,10 @@
 #ifndef SetupIcon
 #define SetupIcon "..\..\assets\branding\final\icon-stable.ico"
 #endif
-#define ProductName "JumpList Launcher Avalonia"
+#define ProductName "JumpList Launcher"
+; DEC-015: ProductName is the public display name. ShortcutName keeps the 1.0.0 Start Menu LNK name
+; so an update reuses the same shortcut (pin and JumpList identity) without a duplicate.
+#define ShortcutName "JumpList Launcher Avalonia"
 #define InstallPath "{localappdata}\Programs\JumpListLauncher.Avalonia.General\app"
 
 [Setup]
@@ -12,6 +15,8 @@ AppId={{A762261D-1DCA-4BB5-B481-0249DB892456}
 AppName={#ProductName}
 AppVersion={#InstallerVersion}
 VersionInfoVersion={#InstallerVersion}
+VersionInfoProductName={#ProductName}
+VersionInfoDescription={#ProductName} Setup
 SetupIconFile={#SetupIcon}
 AppPublisher=Moz
 DefaultDirName={#InstallPath}
@@ -27,7 +32,7 @@ CloseApplications=no
 RestartApplications=no
 UninstallDisplayIcon={app}\Launcher.Avalonia.exe
 OutputDir=..\output
-OutputBaseFilename=JumpListLauncher.Avalonia-win-x64-{#InstallerVersion}-setup
+OutputBaseFilename=JumpListLauncher-win-x64-{#InstallerVersion}-setup
 Compression=lzma2
 
 [Languages]
@@ -37,7 +42,7 @@ Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 Source: "..\payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{userprograms}\{#ProductName}"; Filename: "{app}\Launcher.Avalonia.exe"; WorkingDir: "{app}"; AppUserModelID: "Moz.JumpListLauncher.Avalonia.General"
+Name: "{userprograms}\{#ShortcutName}"; Filename: "{app}\Launcher.Avalonia.exe"; WorkingDir: "{app}"; AppUserModelID: "Moz.JumpListLauncher.Avalonia.General"
 
 [Code]
 const

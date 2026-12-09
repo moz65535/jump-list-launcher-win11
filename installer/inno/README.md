@@ -35,7 +35,7 @@ $version = '1.0.1'
 & 'C:\Program Files\Inno Setup 7\ISCC.exe' --no-ide-signtools --no-signing --messages-jsonl "--define=InstallerVersion=$version" "--define=SetupIcon=<リポジトリの assets\branding\final\icon-stable.ico の絶対パス>" '.\installer\JumpListLauncher.Avalonia.iss'
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
 
-$installer = ".\output\JumpListLauncher.Avalonia-win-x64-$version-setup.exe"
+$installer = ".\output\JumpListLauncher-win-x64-$version-setup.exe"
 Get-Item -LiteralPath $installer -ErrorAction Stop
 Get-FileHash -LiteralPath $installer -Algorithm SHA256 -ErrorAction Stop
 ```
